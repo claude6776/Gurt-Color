@@ -219,3 +219,54 @@ def test_service_protocol_survives_garbage(tmp_path):
     out = [json.loads(x) for x in r.stdout.splitlines()]
     by = {o["id"]: o for o in out}
     assert set(by) >= {None, 1, 4} and all("error" in o for i, o in by.items() if i != 4) and by[4]["ok"]["version"]
+
+
+def test_rotated_full_range_silent_and_odd_sizes(engine, tmp_path):
+    plain = make(tmp_path / "p.mp4", "-f", "lavfi", "-i", "testsrc=s=640x360:d=1")
+    rot = make(tmp_path / "rot.mp4", "-display_rotation", "90", "-i", str(plain), "-c", "copy")
+    full = make(tmp_path / "full.mp4", "-f", "lavfi", "-i", "color=white:s=1280x720:d=1", "-vf", "scale=out_range=pc:out_color_matrix=bt709,format=yuvj420p")
+    odd = make(tmp_path / "odd.mov", "-f", "lavfi", "-i", "testsrc=s=641x361:d=1", "-c:v", "png")
+    i = video.probe(rot)
+    assert (i["width"], i["height"]) == (360, 640) and video.grab(i, 0).shape[:2] == (640, 360)
+    assert video.grab(video.probe(full), .2).min() > 250
+    done, end = run_export(engine, [{"path": str(p), "how": "auto"} for p in (rot, full, odd)], tmp_path, fmt="h264")
+    assert end["done"] == 3, done
+    o = video.probe(done[0]["out"])
+    assert (o["width"], o["height"]) == (360, 640)
+    assert o["audio"] == ""
+
+
+def test_closing_the_app_mid_export_leaves_nothing_behind(clips, tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    env = {**os.environ, "GURT_DATA": str(tmp_path), "PYTHONPATH": str(ROOT / "engine")}
+    p = subprocess.Popen([sys.executable, "-m", "gurt_engine.server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+    p.stdin.write((json.dumps({"id": 1, "cmd": "export", "args": {"jobs": [{"path": str(clips[0]), "grade": None}], "out": str(out)}}) + "\n").encode())
+    p.stdin.flush()
+    for _ in range(100):
+        time.sleep(.1)
+        if list(out.iterdir()):
+            break
+    assert list(out.iterdir())
+    p.stdin.close()
+    p.wait(20)
+    assert not list(out.iterdir())
+
+
+def test_locked_or_vanished_clip_is_reported(engine, clips, tmp_path):
+    import shutil
+    p = tmp_path / "gone.mp4"
+    shutil.copy(clips[0], p)
+    engine.do_open(str(p))
+    p.unlink()
+    done, end = run_export(engine, [{"path": str(p), "grade": None}], tmp_path)
+    assert end["failed"] == 1 and "isn't there" in done[0]["error"]
+
+
+def test_truncated_clip_does_not_hang(engine, clips, tmp_path):
+    p = tmp_path / "cut.mkv"
+    make(p, "-i", str(clips[0]), "-c", "copy")
+    data = p.read_bytes()
+    p.write_bytes(data[: len(data) // 2])
+    r = engine.handle({"id": 1, "cmd": "open", "args": {"path": str(p)}})
+    assert "ok" in r and r["ok"]["frames"]

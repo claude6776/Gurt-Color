@@ -3,7 +3,7 @@ import { call, clock, floats, Frame, frame, Grade, Hello, Info, paths, pick, Rea
 import ExportPanel, { useEngineEvents } from "./ExportPanel";
 import { Painter } from "./gl";
 
-type Clip = { path: string; name: string; state: "new" | "loading" | "ready" | "failed"; error?: string; info?: Info; frames?: Frame[]; grade?: Grade; read?: Read; undo: Grade[]; pending?: Style };
+type Clip = { path: string; name: string; state: "new" | "loading" | "ready" | "failed"; error?: string; info?: Info; frames?: Frame[]; grade?: Grade; read?: Read; undo: Grade[]; pending?: Style; stale?: boolean };
 type Style = Pick<Grade, "look" | "custom" | "tweaks">;
 const base = (p: string) => p.split(/[\\/]/).pop()!;
 const LABEL: Record<string, string> = { strength: "Look strength", exposure: "Exposure", warmth: "Warmth", tint: "Tint", contrast: "Contrast", saturation: "Saturation" };
@@ -43,12 +43,12 @@ export default function App() {
       if (h.note) say(h.note, true);
       call("presets").then((r) => setPresets(r.presets)).catch(oops);
       try {
-        const s = JSON.parse(localStorage.getItem("session") ?? "[]") as { path: string; grade?: Grade; pending?: Style }[];
-        if (Array.isArray(s) && s.length) setClips(s.filter((x) => typeof x?.path === "string").map((x) => ({ path: x.path, name: base(x.path), state: "new", grade: x.grade, pending: x.pending, undo: [] })));
+        const s = JSON.parse(localStorage.getItem("session") ?? "[]") as { path: string; grade?: Grade; pending?: Style; stale?: boolean }[];
+        if (Array.isArray(s) && s.length) setClips(s.filter((x) => typeof x?.path === "string").map((x) => ({ path: x.path, name: base(x.path), state: "new", grade: x.grade, pending: x.pending, stale: x.stale, undo: [] })));
       } catch {}
     }).catch((e) => setFatal(e.message));
   }, [oops, say]);
-  useEffect(() => { if (!hello) return; const t = setTimeout(() => { try { localStorage.setItem("session", JSON.stringify(clips.map((c) => ({ path: c.path, grade: c.grade, pending: c.pending })))); } catch {} }, 400); return () => clearTimeout(t); }, [clips, hello]);
+  useEffect(() => { if (!hello) return; const t = setTimeout(() => { try { localStorage.setItem("session", JSON.stringify(clips.map((c) => ({ path: c.path, grade: c.grade, pending: c.pending, stale: c.stale })))); } catch {} }, 400); return () => clearTimeout(t); }, [clips, hello]);
   useEngineEvents((m) => { if (m.event === "engine_down") say("The color engine stopped. It restarts on your next click.", true); });
 
   const add = useCallback(async (p: string[]) => {
@@ -76,7 +76,7 @@ export default function App() {
     patch(path, () => ({ state: "loading" }));
     call("open", { path }).then((r) => patch(path, (c) => ({
       state: "ready", info: r.info, frames: r.frames.map(frame), read: r,
-      grade: c.grade ?? { look: r.ranked[0], custom: null, balance: r.balance, match: 100, mode: r.mode, tweaks: Object.fromEntries(Object.entries(hello.tweaks).map(([k, v]) => [k, v[2]])), ...c.pending }, pending: undefined,
+      stale: false, grade: c.grade ? (c.stale ? { ...c.grade, balance: r.balance } : c.grade) : { look: r.ranked[0], custom: null, balance: r.balance, match: 100, mode: r.mode, tweaks: Object.fromEntries(Object.entries(hello.tweaks).map(([k, v]) => [k, v[2]])), ...c.pending }, pending: undefined,
     }))).catch((e) => patch(path, () => ({ state: "failed", error: e.message })));
   }, [clip?.path, clip?.state, hello, patch]); // eslint-disable-line
 
@@ -149,7 +149,9 @@ export default function App() {
   async function conversion(path?: string) {
     const p = path ?? (await pick("cube"))[0];
     if (!p) return;
-    try { await call("set_conversion", { path: p }); setHello((h) => h && { ...h, conversion: true }); say("Insta360 LUT added. Rescan clips to rebalance them."); } catch (e) { oops(e); }
+    try { await call("set_conversion", { path: p }); setHello((h) => h && { ...h, conversion: true });
+      setClips((cs) => cs.map((c) => (c.state === "failed" ? c : { ...c, state: "new", frames: undefined, stale: !!c.grade }))); // auto match was measured through the old conversion
+      say("Insta360 LUT added. Auto match is updating."); } catch (e) { oops(e); }
   }
   function useOnAll() {
     const { look, custom, tweaks } = grade!, style = { look, custom, tweaks };
@@ -199,7 +201,7 @@ export default function App() {
 
       <main>
         <div className="stage">
-          <canvas ref={view} style={{ visibility: shown && grade ? "visible" : "hidden" }} aria-label="Preview. Drag to compare before and after."
+          <canvas ref={view} style={{ visibility: shown && grade ? "visible" : "hidden", "--ratio": shown ? shown.w / shown.h : undefined } as React.CSSProperties} aria-label="Preview. Drag to compare before and after." title="Drag to compare. Hold B to see the original."
             onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); wipe(e); }} onPointerMove={(e) => { if (e.buttons) wipe(e); }} />
           {shown && grade && <Divider canvas={view} at={hold ? 1 : split} />}
           {!clip && hello && <div className="empty"><h2>Drop your footage here</h2><p>Clips, stills or a whole folder.</p><button className="go" onClick={async () => add(await pick("clips"))}>Add clips</button></div>}
@@ -229,7 +231,7 @@ export default function App() {
         <button className="go" onClick={() => setExporting(true)}>Export video</button>
       </fieldset></aside>
       {toast && <div className={"toast glass" + (toast.bad ? " bad" : "")} role="status">{toast.text}</div>}
-      {exporting && <ExportPanel jobs={clips.filter((c) => c.state !== "failed").map((c) => ({ path: c.path, name: c.name, grade: c.grade ?? null, pending: c.pending }))} current={clip ? { path: clip.path, name: clip.name, grade: grade ?? null } : null} onClose={() => setExporting(false)} />}
+      {exporting && <ExportPanel jobs={clips.filter((c) => c.state !== "failed").map((c) => ({ path: c.path, name: c.name, grade: c.stale ? null : c.grade ?? null, pending: c.stale ? c.grade : c.pending }))} current={clip ? { path: clip.path, name: clip.name, grade: grade ?? null } : null} onClose={() => setExporting(false)} />}
     </div>
   );
 }

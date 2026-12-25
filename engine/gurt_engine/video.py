@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -77,7 +78,7 @@ def _matrix_in(info) -> str:
     return ":in_color_matrix=bt709" if max(info["width"], info["height"]) >= 1280 else ""
 
 
-def grab(info, t: float, width: int = 960) -> np.ndarray:
+def grab(info, t: float, width: int = 1280) -> np.ndarray:
     w = min(width, info["width"]) // 2 * 2 or 2
     h = max(2, round(info["height"] * w / info["width"] / 2) * 2)
     seek = ["-ss", f"{max(0, t):.3f}"] if info["seconds"] else []
@@ -92,13 +93,16 @@ def grab_many(info, n: int = 8) -> list[tuple[float, np.ndarray]]:
     if not info["seconds"]:
         return [(0.0, grab(info, 0))]
     n = max(1, min(n, int(info["seconds"] * 2) or 1))
-    out, last = [], None
-    for i in range(n):
-        t = info["seconds"] * (i + .5) / n
+    last = None
+
+    def one(t):
+        nonlocal last
         try:
-            out.append((t, grab(info, t)))
+            return t, grab(info, t)
         except GradeError as e:
             last = e  # a damaged stretch shouldn't block the rest
+    with ThreadPoolExecutor(4) as pool:
+        out = [x for x in pool.map(one, [info["seconds"] * (i + .5) / n for i in range(n)]) if x]
     if not out:
         try:
             return [(0.0, grab(info, 0))]

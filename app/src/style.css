@@ -24,7 +24,7 @@ select option { background: #211c27; }
 .status { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 12px; } .status .warn { border-color: #f0a04b; } .status .good { color: var(--dim); }
 main { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: 10px; }
 .stage { background: var(--stage); border-radius: 16px; position: relative; display: grid; place-items: center; overflow: hidden; container-type: size; }
-.stage > canvas { max-width: 100%; max-height: 100%; width: auto; height: auto; min-width: min(100%, 320px); cursor: ew-resize; touch-action: none; grid-area: 1/1; }
+.stage > canvas { width: min(100cqw, calc(100cqh * var(--ratio, 1.7778))); aspect-ratio: var(--ratio, 1.7778); height: auto; cursor: ew-resize; touch-action: none; grid-area: 1/1; }
 .empty { grid-area: 1/1; z-index: 1; text-align: center; display: grid; gap: 12px; justify-items: center; padding: 24px; max-width: 460px; } .empty p { color: #c4c4c4; }
 .divider { position: absolute; pointer-events: none; } .divider i { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; }
 .divider span { position: absolute; top: 10px; left: 10px; background: #000a; border-radius: 6px; padding: 2px 8px; font-size: 12.5px; } .divider .r { left: auto; right: 10px; }

@@ -45,7 +45,7 @@ def test_plugin_matches_engine(tmp_path, monkeypatch):
     (tmp_path / "cases.bin").write_bytes(np.array([len(rows), W, H], np.int32).tobytes() + rnd.tobytes() + scene.tobytes() + np.array(rows, np.float64).tobytes())
     sent = {"look": "Custom", "custom": {"lift": [.01, 0, .02], "gamma": [0, .05, 0], "gain": [1.07, 1, .9], "con": 1.2, "sat": .9}, "tweaks": {"strength": 80, "warmth": 12}, "match": 50, "balance": {"lift": -.1, "gain": [1.3, 1.2, 1.1], "gamma": .1}, "mode": "log"}
     Engine().do_send_resolve(sent)
-    env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~"), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "WINEPREFIX": os.environ.get("WINEPREFIX", "/tmp/w6"), "WINEDEBUG": "-all"} if not WIN else dict(os.environ)
+    env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~"), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "WINEPREFIX": os.environ.get("WINEPREFIX", os.path.expanduser("~/.wine")), "WINEDEBUG": "-all"} if not WIN else dict(os.environ)
     env["APPDATA"] = str(tmp_path / "appdata")
     cmd = [str(tmp_path / "host.exe")] if WIN else ["wine", "cmd", "/c", f"set APPDATA=Z:{str(tmp_path / 'appdata').replace('/', chr(92))}&& host.exe"]
     log = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True, errors="replace", timeout=300).stdout

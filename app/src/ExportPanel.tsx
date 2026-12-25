@@ -68,7 +68,7 @@ export default function ExportPanel({ jobs, current, onClose }: { jobs: Job[]; c
       <button className="path" onClick={folder} disabled={busy}>{out || "Choose a folder"}</button>
       {rows.length > 0 && <div className="rows">{rows.map((r, i) => (
         <div key={i} className={"xrow " + r.state}><span title={r.name}>{r.name}</span>
-          <em>{r.state === "running" ? `${Math.round(r.progress * 100)}%` : r.state === "done" ? [r.look, r.encoder].filter(Boolean).join(", ") : r.state}</em>
+          <em>{r.state === "running" ? `${Math.round(r.progress * 100)}%` : r.state === "done" ? [r.look === "Custom" ? "Matched look" : r.look, r.encoder].filter(Boolean).join(", ") : r.state}</em>
           {r.out && <button onClick={() => reveal(r.out!)}>Show</button>}
           {r.error && <small>{r.error}</small>}<i style={{ width: `${r.progress * 100}%` }} /></div>))}</div>}
       <p role="status">{note || left}</p>

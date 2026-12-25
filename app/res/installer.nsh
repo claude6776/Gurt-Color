@@ -13,3 +13,28 @@
     RMDir /r "$COMMONFILES64\OFX\Plugins\GurtColor.ofx.bundle"
   ${endIf}
 !macroend
+; "Is it running?" by checking whether the files can be opened for writing. No PowerShell or process lists.
+!macro gurtLocked FILE
+  ${If} ${FileExists} "${FILE}"
+    ClearErrors
+    FileOpen $R8 "${FILE}" a
+    ${If} ${Errors}
+      StrCpy $R9 1
+    ${Else}
+      FileClose $R8
+    ${EndIf}
+  ${EndIf}
+!macroend
+!macro customCheckAppRunning
+  !define GC_ID ${__LINE__}
+  gc_check_${GC_ID}:
+  StrCpy $R9 0
+  !insertmacro gurtLocked "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  !insertmacro gurtLocked "$INSTDIR\resources\engine\python\python.exe"
+  ${If} $R9 == 1
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Gurt Color is open. Close it, then click Retry." /SD IDCANCEL IDRETRY gc_check_${GC_ID}
+    Quit
+  ${EndIf}
+  ClearErrors
+  !undef GC_ID
+!macroend

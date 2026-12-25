@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from "electron";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Engine } from "./engine";
@@ -20,7 +20,10 @@ const engine = new Engine((m) => {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND"); // fully offline: no name ever resolves
+  app.commandLine.appendSwitch("no-proxy-server");
   app.whenReady().then(() => {
+    session.defaultSession.setSpellCheckerEnabled(false);
     Menu.setApplicationMenu(null);
     win = new BrowserWindow({
       width: 1440, height: 900, minWidth: 980, minHeight: 640, backgroundColor: "#121014", title: "Gurt Color", show: false,
