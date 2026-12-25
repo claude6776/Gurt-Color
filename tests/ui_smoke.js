@@ -1,34 +1,66 @@
-// Uses the real app end to end: add a clip, scan, export, check that the panel closes. node tests/ui_smoke.js <exe or empty> <shots folder>
+// Uses the real app end to end: add clips, grade the ride, play, save a project, export, quit, reopen. node tests/ui_smoke.js <exe or empty> <shots folder>
 const { _electron } = require("../app/node_modules/playwright-core");
 const fs = require("fs"), os = require("os"), path = require("path");
 (async () => {
   const [exe, shots] = [process.argv[2], path.resolve(process.argv[3] || "shots")], tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gurt-ui-")), root = path.resolve(__dirname, "..");
   fs.mkdirSync(shots, { recursive: true });
-  const app = await _electron.launch({ executablePath: exe || require("../app/node_modules/electron"), args: [...(exe ? [] : [path.join(root, "app")]), ...(process.platform === "linux" ? ["--no-sandbox"] : []), `--user-data-dir=${path.join(tmp, "user")}`], env: { ...process.env, GURT_DATA: path.join(tmp, "data") } });
-  app.process().stderr.on("data", (d) => process.stderr.write(d));
-  const w = await app.firstWindow();
-  w.setDefaultTimeout(90000);
-  const pick = (p) => app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: p }); }, p);
+  const env = { ...process.env, GURT_DATA: path.join(tmp, "data") };
+  const launch = async () => {
+    const app = await _electron.launch({ executablePath: exe || require("../app/node_modules/electron"), args: [...(exe ? [] : [path.join(root, "app")]), ...(process.platform === "linux" ? ["--no-sandbox"] : []), `--user-data-dir=${path.join(tmp, "user")}`], env });
+    app.process().stderr.on("data", (d) => process.stderr.write(d));
+    const w = await app.firstWindow();
+    w.setDefaultTimeout(120000);
+    w.on("pageerror", (e) => { console.error("page error", e); process.exitCode = 1; });
+    return { app, w, shot: (n) => w.screenshot({ path: path.join(shots, n + ".png") }) };
+  };
+  let { app, w, shot } = await launch();
+  const pick = (...p) => app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: p }); }, p);
+  const must = (ok, why) => { if (!ok) throw new Error(why); };
   try {
-    await w.waitForSelector("text=Drop your footage here");
-    await pick([path.join(root, "data", "desert_ilog_sample.mp4")]);
+    await w.waitForSelector("text=Drop your ride here");
+    if (process.platform === "win32") must(!(await w.isVisible("text=Resolve effect: missing")), "the app can't see the Resolve effect");
+    await pick(...["ride1_desert", "ride3_forest", "ride7_night"].map((n) => path.join(root, "data", n + ".mp4")));
     await w.click("nav >> text=Add clips");
+    await w.waitForFunction(() => document.querySelectorAll(".clip.ready").length === 3);
     await w.waitForSelector(".look >> nth=3");
-    await w.click("text=Scan scene");
-    await w.waitForSelector(".toast");
+    const lit = () => w.evaluate(() => { const c = document.querySelector(".view"), x = document.createElement("canvas"); x.width = c.width; x.height = c.height; const g = x.getContext("2d"); g.drawImage(c, 0, 0); return [...g.getImageData(c.width - 90, 40, 1, 1).data].slice(0, 3); });
+    await w.waitForTimeout(2500);
+    const still = await lit();
+    must(still[0] + still[1] + still[2] > 60, "the preview is black: " + still);
+    await shot("grade");
+    await w.click('[aria-label="Play (Space)"]');
+    await w.waitForSelector('[aria-label="Pause (Space)"]');
+    await w.waitForTimeout(700);
+    const moving = await lit();
+    must(moving.every((v, i) => Math.abs(v - still[i]) < 16), `playback doesn't match the still: ${still} vs ${moving}`);
+    await w.click("text=Grade my ride");
+    await w.waitForSelector('.review h2:has-text("for the ride")');
     await w.waitForTimeout(1500);
-    await w.screenshot({ path: path.join(shots, "main.png") });
-    const lit = await w.evaluate(() => { const c = document.querySelector(".stage canvas"), x = document.createElement("canvas"); x.width = c.width; x.height = c.height; const g = x.getContext("2d"); g.drawImage(c, 0, 0); return [...g.getImageData(c.width - 90, 40, 1, 1).data]; });
-    if (lit[0] + lit[1] + lit[2] < 30) throw new Error("the preview is black: " + lit);
-    await w.click("text=Export video");
-    await pick([tmp]);
+    await shot("review");
+    await w.click("text=Approve all");
+    const project = path.join(tmp, "My ride.gurtcolor");
+    await app.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, project);
+    await w.keyboard.press("Control+s");
+    await w.waitForSelector("text=Project saved");
+    must(fs.existsSync(project), "the project wasn't written");
+    await w.click("text=Export ride");
+    await pick(tmp);
     await w.click(".path");
     await w.click(".sheet >> text=1080p");
     await w.click(".acts .go");
-    await w.waitForSelector(".sheet", { state: "detached", timeout: 240000 });
+    await w.waitForTimeout(1200);
+    await shot("export");
+    await w.waitForSelector(".sheet", { state: "detached", timeout: 400000 });
     const out = fs.readdirSync(tmp).filter((f) => f.endsWith(".mp4"));
-    if (out.length !== 1) throw new Error("expected one export, got " + out);
-    console.log("ui ok:", out[0], "| preview", lit.join(","), "|", (await w.textContent(".status")).trim());
-  } catch (e) { await w.screenshot({ path: path.join(shots, "failure.png") }).catch(() => {}); console.error(e); process.exitCode = 1; }
+    must(out.length === 3, "expected three exports, got " + out);
+    const d = await w.evaluate(() => window.gurt.call("diagnostics"));
+    await app.close();
+    ({ app, w, shot } = await launch());
+    await w.waitForFunction(() => document.querySelectorAll(".clip.ready").length === 3);
+    must((await w.locator('.clip:has-text("Approved")').count()) === 3, "the last session didn't come back");
+    must(!(await w.isVisible("text=closed unexpectedly")), "a normal quit was taken for a crash");
+    await shot("reopened");
+    console.log("ui ok:", out.join(", "), "| still", still.join(), "| playing", moving.join(), "\n" + d.ok.text);
+  } catch (e) { await shot("failure").catch(() => {}); console.error(e); process.exitCode = 1; }
   await app.close();
 })();

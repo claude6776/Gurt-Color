@@ -212,10 +212,10 @@ class Engine:
         return {**self.read(c, m, True), "mode": m}
 
     # ---- live preview ----
-    def do_lut(self, grade):
-        g = clean_grade(grade)
-        lut = self.bake(g)
-        return {"n": 33, "lut": b64(lut), "banding": banding_risk(lut)}
+    def do_lut(self, grade, n=33):
+        g, n = clean_grade(grade), 17 if n == 17 else 33
+        lut = self.bake(g, n)
+        return {"n": n, "lut": b64(lut), "banding": banding_risk(lut)}
 
     def do_thumbs(self, grade):
         """One small LUT per look, on this clip's own corrections, for the look browser."""
@@ -514,7 +514,7 @@ def main():
         with wl:
             out.write(json.dumps(m, separators=(",", ":")).encode() + b"\n")
             out.flush()
-    e, pool, heavy = Engine(send), ThreadPoolExecutor(3), ThreadPoolExecutor(2)
+    e, pool, heavy = Engine(send), ThreadPoolExecutor(4), ThreadPoolExecutor(2)
     for line in sys.stdin.buffer:
         if line.strip():
             try:

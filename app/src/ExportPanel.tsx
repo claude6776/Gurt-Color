@@ -1,91 +1,56 @@
 import { useEffect, useRef, useState } from "react";
-import { call, Grade, onEvent, pick, reveal } from "./api";
+import { base, call, pick, reveal, size } from "./api";
+import { current, get, lookName, oops, say, set, useStore } from "./store";
+import { Seg, Sheet, useSetting } from "./ui";
 
-export type Job = { path: string; name: string; grade: Grade | null; pending?: Partial<Grade> };
-type Row = { name: string; state: string; progress: number; error?: string; out?: string; look?: string; encoder?: string };
-const listeners = new Set<(m: any) => void>();
-onEvent((m) => listeners.forEach((f) => f(m)));
-export const useEngineEvents = (f: (m: any) => void) => useEffect(() => { listeners.add(f); return () => void listeners.delete(f); });
-const remember = (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+const WORD: Record<string, string> = { waiting: "Waiting", done: "Done", failed: "Failed", cancelled: "Stopped" };
+const BITS = { h264: 0.475, h265: 0.292 } as Record<string, number>, TIMES = { small: 0.55, balanced: 1, best: 2 } as Record<string, number>; // same as the engine's bitrate rule
+const left = (s: number) => (s > 90 ? `about ${Math.round(s / 60)} min left` : `about ${Math.max(5, Math.round(s / 5) * 5)} sec left`);
 
-export default function ExportPanel({ jobs, current, onClose, onDone }: { jobs: Job[]; current: Job | null; onClose: () => void; onDone: (count: number, last: string) => void }) {
-  const [scope, setScope] = useState<"one" | "all">(jobs.length > 1 ? "all" : "one");
-  const [kind, setKind] = useState("graded");
-  const raw = kind === "raw";
-  const [how, setHow] = useState("own");
-  const [fmt, setFmt] = useState(() => remember("fmt", "h265"));
-  const [height, setHeight] = useState(() => remember("height", "0"));
-  const [size, setSize] = useState(() => remember("size", "small"));
-  const [out, setOut] = useState(() => remember("out", ""));
-  const [rows, setRows] = useState<Row[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
-  const [ended, setEnded] = useState(false);
-  const lastOut = useRef("");
-  useEngineEvents((m) => {
-    if (m.event === "export" && m.out) lastOut.current = m.out;
-    if (m.event === "export") setRows((r) => r.map((x, i) => (i === m.index ? { ...x, state: m.state, progress: m.progress ?? x.progress, error: m.error, out: m.out, look: m.look, encoder: m.encoder } : x)));
-    if (m.event === "export_end" && !m.cancelled && !m.failed && m.done) return onDone(m.done, lastOut.current); // closing makes it clear it worked and stops a second export
-    if (m.event === "export_end") { setBusy(false); setEnded(true); setNote(m.cancelled ? "Stopped. Finished clips are kept." : `${m.done} done${m.failed ? `, ${m.failed} failed` : ""}.`); }
-    if (m.event === "engine_down" && busy) { setBusy(false); setNote("The color engine stopped, so the export did too. Finished clips are kept."); }
-  });
-  const began = useRef(0);
-  const [left, setLeft] = useState("");
-  useEffect(() => { // time left, from the average speed so far
-    const total = rows.reduce((a, r) => a + (["done", "failed"].includes(r.state) ? 1 : r.progress), 0);
-    const s = (Date.now() - began.current) / 1000;
-    const rest = total > 0 ? (s / total) * (rows.length - total) : 0;
-    setLeft(busy && s > 4 && total > 0.03 ? (rest > 90 ? `About ${Math.round(rest / 60)} min left` : `About ${Math.max(5, Math.round(rest / 5) * 5)} sec left`) : busy ? "Working" : "");
-  }, [rows, busy]);
-  const list = scope === "all" ? jobs : current ? [current] : [];
-  async function folder() { const [p] = await pick("folder"); if (p) { setOut(p); try { localStorage.setItem("out", p); } catch {} } }
-  async function start() {
-    setNote(""); setEnded(false);
-    setRows(list.map((j) => ({ name: j.name, state: "waiting", progress: 0 })));
-    setBusy(true); began.current = Date.now();
+export default function ExportPanel({ onClose }: { onClose: () => void }) {
+  const s = useStore((x) => x), clip = current(s), approved = s.clips.filter((c) => c.approved && c.grade).length;
+  const [tab, setTab] = useState("new"), [kind, setKind] = useState("graded"), raw = kind === "raw";
+  const [scope, setScope] = useState(s.picked.length > 1 ? "picked" : s.clips.length > 1 ? "all" : "one");
+  const [fmt, setFmt] = useSetting<string>("fmt", "h265"), [height, setHeight] = useSetting<string>("height", "0"), [quality, setQuality] = useSetting<string>("q", "small"), [mbps, setMbps] = useSetting("mbps", 60), [depth, setDepth] = useSetting("depth", 8), [out, setOut] = useSetting<string>("out", "");
+  const f = raw ? "h264" : fmt, all = scope === "all" ? s.clips : scope === "approved" ? s.clips.filter((c) => c.approved) : scope === "picked" ? s.clips.filter((c) => s.picked.includes(c.path)) : clip ? [clip] : [];
+  const list = all.filter((c) => c.state !== "failed" && c.state !== "missing" && (raw ? !c.info?.image : c.grade)), waiting = all.filter((c) => !c.grade && (c.state === "new" || c.state === "loading")).length;
+  const running = s.rows.find((r) => r.state === "running"), live = s.rows.filter((r) => r.state === "running" || r.state === "waiting");
+  // The sheet closes itself when a batch started here ends well, so it's clear it worked and nothing gets exported twice.
+  const was = useRef(s.exporting);
+  useEffect(() => { if (was.current && !s.exporting && get().rows.length && !get().rows.some((r) => r.state === "failed" || r.state === "cancelled")) onClose(); was.current = s.exporting; }, [s.exporting]); // eslint-disable-line
+  async function folder() { const [p] = await pick("folder"); if (p) setOut(p); }
+  const start = async () => {
     try {
-      try { localStorage.setItem("fmt", fmt); localStorage.setItem("height", height); localStorage.setItem("size", size); } catch {}
-      await call("export", {
-        out, fmt: raw ? "h264" : fmt, height: raw ? 0 : +height, small: size === "small",
-        jobs: list.map((j) => {
-          if (raw) return { path: j.path, how: "raw" };
-          if (scope === "one") return { path: j.path, grade: current!.grade, how: "same" };
-          if (how === "own") return { path: j.path, grade: j.grade ?? j.pending, how: j.grade ? "same" : j.pending ? "match" : "auto" };
-          return { path: j.path, grade: current?.grade, how };
-        }),
-      });
-    } catch (e: any) { setBusy(false); setRows([]); setNote(e.message); }
-  }
-  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); }; addEventListener("keydown", k); return () => removeEventListener("keydown", k); });
-  const opts = (v: string, set: (s: string) => void, o: [string, string][], label: string) => (
-    <div className="seg" role="group" aria-label={label}>{o.map(([k, t]) => <button key={k} aria-pressed={v === k} disabled={busy} onClick={() => set(k)}>{t}</button>)}</div>
-  );
-  return (
-    <div className="veil"><div className="sheet glass" role="dialog" aria-label="Export">
-      <h2>Export</h2>
-      {opts(kind, setKind, [["graded", "Graded video"], ["raw", "For Resolve"]], "Export type")}
-      {raw && <p>Makes H.264 copies that free Resolve can open. No grade is added, so grade them in Resolve with the Gurt Color effect. Sound is kept and your originals stay untouched.</p>}
-      {jobs.length > 1 && opts(scope, (s) => setScope(s as any), [["all", `All ${jobs.length} clips`], ["one", "This clip"]], "Clips")}
-      {!raw && scope === "all" && <label className="field">Grade
-        <select id="how" value={how} disabled={busy} onChange={(e) => setHow(e.target.value)}>
-          <option value="own">Each clip's own grade (auto for untouched clips)</option>
-          <option value="match">This look, matched to each clip</option>
-          <option value="auto">Best look per clip</option>
-          <option value="same">This exact grade on everything</option>
-        </select></label>}
-      {!raw && opts(fmt, setFmt, [["h265", "H.265"], ["h264", "H.264"], ["prores", "ProRes"]], "Format")}
-      {!raw && opts(height, setHeight, [["0", "Original size"], ["2160", "4K"], ["1440", "1440p"], ["1080", "1080p"]], "Size")}
-      {(raw || fmt !== "prores") && opts(size, setSize, [["small", "Smaller files"], ["best", "Best quality"]], "File size")}
-      {(raw || fmt !== "prores") && <small>{size === "small" ? "Best for posting. Looks the same on a phone." : "About twice the size. For heavy grading or cropping in."}</small>}
-      <button className="path" onClick={folder} disabled={busy}>{out || "Choose a folder"}</button>
-      {rows.length > 0 && <div className="rows">{rows.map((r, i) => (
-        <div key={i} className={"xrow " + r.state}><span title={r.name}>{r.name}</span>
-          <em>{r.state === "running" ? `${Math.round(r.progress * 100)}%` : r.state === "done" ? [r.look === "Custom" ? "Matched look" : r.look, r.encoder].filter(Boolean).join(", ") : r.state}</em>
-          {r.out && <button onClick={() => reveal(r.out!)}>Show</button>}
-          {r.error && <small>{r.error}</small>}<i style={{ width: `${r.progress * 100}%` }} /></div>))}</div>}
-      <p role="status">{note || left}</p>
-      <div className="acts">{busy ? <button onClick={() => call("cancel")}>Stop</button> : <button className={ended ? "go" : ""} onClick={onClose}>Close</button>}
-        <button className={ended ? "" : "go"} disabled={busy || !out || !list.length} onClick={start}>{busy ? "Exporting" : `${ended ? "Export again: " : "Export "}${list.length} clip${list.length === 1 ? "" : "s"}`}</button></div>
-    </div></div>
-  );
+      const r = await call("export", { out, fmt: f, height: raw ? 0 : +height, quality: f === "prores" ? "small" : quality, mbps, depth: f === "h265" ? depth : 8, jobs: list.map((c) => (raw ? { path: c.path, how: "raw" } : { path: c.path, grade: c.grade, label: lookName(c.grade, s) })) });
+      set((x) => ({ exporting: true, rows: [...x.rows.filter((q) => q.state === "running" || q.state === "waiting"), ...r.rows.filter((q: any) => !x.rows.some((y) => y.id === q.id)).map((q: any) => ({ ...q, name: base(q.path), state: "waiting", progress: 0, elapsed: 0 }))] }));
+      setTab("queue"); say(`${r.rows.length} clip${r.rows.length > 1 ? "s" : ""} added. You can keep grading.`);
+    } catch (e) { oops(e); }
+  };
+  const i = list.filter((c) => c.info && c.info.seconds), guess = f === "prores" || quality === "custom" ? (quality === "custom" && f !== "prores" ? i.reduce((a, c) => a + (c.info!.seconds * mbps) / 8, 0) : 0)
+    : i.reduce((a, c) => { const n = c.info!, k = +height && !raw ? Math.min(1, +height / Math.min(n.width, n.height)) : 1; const fps = Math.min(120, Math.max(24, n.fps || 30)); return a + (n.seconds * n.width * n.height * k * k * fps * BITS[f] * TIMES[quality]) / 8e6; }, 0);
+  const over = !s.exporting && s.rows.length > 0;
+  return <Sheet title="Export" onClose={onClose}>
+    <Seg label="Export page" v={tab} set={setTab} options={[["new", "New"], ["queue", live.length ? `Queue ${live.length}` : "Queue"], ["past", "History"]]} />
+    {tab === "new" && <>
+      <Seg label="Export type" v={kind} set={setKind} options={[["graded", "Graded video"], ["raw", "For Resolve"]]} />
+      {raw && <p>Makes H.264 copies that free Resolve can open. No grade is added, so grade them there with the Gurt Color effect. Sound is kept and your originals stay untouched.</p>}
+      {s.clips.length > 1 && <Seg label="Clips" v={scope} set={setScope} options={[["all", `All ${s.clips.length}`], ...(approved ? [["approved", `Approved ${approved}`] as [string, string]] : []), ...(s.picked.length > 1 ? [["picked", `Selected ${s.picked.length}`] as [string, string]] : []), ["one", "This clip"]]} />}
+      {!raw && <Seg label="Format" v={fmt} set={setFmt} options={[["h265", "H.265"], ["h264", "H.264"], ["prores", "ProRes"]]} />}
+      {!raw && <Seg label="Size" v={height} set={setHeight} options={[["0", "Original size"], ["2160", "4K"], ["1440", "1440p"], ["1080", "1080p"]]} />}
+      {f !== "prores" && <Seg label="Quality" v={quality} set={setQuality} options={[["small", "Smaller files"], ["balanced", "Balanced"], ["best", "Best quality"], ["custom", "Custom"]]} />}
+      {f !== "prores" && quality === "custom" && <label className="field inline">Megabits per second<input id="mbps" type="number" min={2} max={400} value={mbps} onChange={(e) => setMbps(Math.min(400, Math.max(2, +e.target.value || 2)))} /></label>}
+      {f === "h265" && <label className="check"><input id="ten" type="checkbox" checked={depth === 10} onChange={(e) => setDepth(e.target.checked ? 10 : 8)} />10-bit color. Smoother skies, but a few phones and sites can't play it.</label>}
+      <small>{f === "prores" ? "Very large files, for more editing. 10-bit." : { small: "Best for posting. Looks the same on a phone.", balanced: "A bit more detail for big screens.", best: "For heavy grading or cropping in later.", custom: "Higher keeps more detail and makes bigger files." }[quality]}{guess > 0 ? ` Up to about ${size(guess * 1e6)}.` : ""} Existing files are never replaced.</small>
+      <button className="path" title={out} onClick={folder}>{out || "Choose a folder"}</button>
+      {waiting > 0 && !raw && <p className="flagline">{waiting} clip{waiting > 1 ? "s are" : " is"} still being read and won't be included yet.</p>}
+      <div className="acts"><button onClick={onClose}>Close</button><button className="go" disabled={!out || !list.length} onClick={start}>{s.exporting ? "Add to queue" : "Export"} {list.length} clip{list.length === 1 ? "" : "s"}</button></div></>}
+    {tab === "queue" && <>
+      <div className="rows">{!s.rows.length && <p className="dim">Nothing in the queue.</p>}{s.rows.map((r) => <div key={r.id} className={"xrow " + r.state}><span title={r.path}>{r.name}</span>
+        <em>{r.state === "running" ? `${Math.round(r.progress * 100)}%${r.progress > 0.03 && r.elapsed > 3 ? `, ${left((r.elapsed / r.progress) * (1 - r.progress))}` : ""}` : r.rec ? `${size(r.rec.bytes)}, ${r.rec.encoder}` : WORD[r.state] ?? r.state}</em>
+        {r.rec ? <button onClick={() => reveal(r.rec!.out)}>Show</button> : ["running", "waiting"].includes(r.state) ? <button onClick={() => call("cancel", { id: r.id })}>Stop</button> : <span />}
+        {r.error && <small className="bad">{r.error}</small>}{r.rec?.note && <small>{r.rec.note}</small>}<i style={{ width: `${r.progress * 100}%` }} /></div>)}</div>
+      <p role="status">{running ? `${live.length} left. You can close this and keep working.` : over ? [["done", "done"], ["failed", "failed"], ["cancelled", "stopped"]].map(([k, t]) => [s.rows.filter((r) => r.state === k).length, t] as const).filter(([n]) => n).map(([n, t]) => `${n} ${t}`).join(", ") + ". Finished clips are kept."  : ""}</p>
+      <div className="acts">{s.exporting ? <button onClick={() => call("cancel")}>Stop all</button> : null}<button className={over ? "go" : ""} onClick={onClose}>Close</button></div></>}
+    {tab === "past" && <div className="rows tall">{!s.history.length && <p className="dim">Finished exports show up here.</p>}{[...s.history].reverse().map((r, k) => <div key={k} className="xrow"><span title={r.out}>{base(r.out)}</span><em>{size(r.bytes)}</em><button onClick={() => reveal(r.out)}>Show</button><small>{r.when}. {r.look}. {r.encoder}{r.speed ? `, ${r.speed}x real time` : ""}.{r.note ? " " + r.note : ""}</small></div>)}</div>}
+  </Sheet>;
 }

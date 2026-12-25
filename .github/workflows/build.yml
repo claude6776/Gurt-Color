@@ -1,7 +1,7 @@
-# Tests every push on Windows. When app/package.json has a version with no release yet, publishes it.
+# Tests every push on Windows. On main, when app/package.json has a version with no release yet, publishes it.
 name: Build
 on:
-  push: { branches: [main] }
+  push: { branches: [main, v2] }
   workflow_dispatch:
 concurrency: { group: build, cancel-in-progress: false }
 permissions: { contents: write }
@@ -22,9 +22,13 @@ jobs:
       - run: python -m pytest -q tests
       - run: python tools/prepare_windows.py
       - run: cd app && npm ci && (test -d node_modules/electron/dist || node node_modules/electron/install.js) && npm run installer
-      - name: Install it and use it
+      - name: Install over the last release and use it
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          ls release
+          ls -l release
+          V=$(node -p "require('./app/package.json').version")
+          OLD=$(gh release list --json tagName --jq '.[].tagName' | grep -vx "v$V" | head -1)
+          if [ -n "$OLD" ]; then gh release download "$OLD" -p '*.exe' -D old; powershell -Command "Start-Process -Wait -FilePath (Get-ChildItem old/*.exe).FullName -ArgumentList '/S'"; fi
           powershell -Command "Start-Process -Wait -FilePath (Get-ChildItem release/GurtColor-Setup-*.exe).FullName -ArgumentList '/S'"
           test -f "/c/Program Files/Common Files/OFX/Plugins/GurtColor.ofx.bundle/Contents/Win64/GurtColor.ofx"
           node tests/ui_smoke.js "C:/Program Files/Gurt Color/Gurt Color.exe" shots
@@ -32,6 +36,7 @@ jobs:
         if: always()
         with: { name: screenshots, path: shots, if-no-files-found: ignore }
       - name: Release
+        if: github.ref == 'refs/heads/main'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           V=$(node -p "require('./app/package.json').version")
@@ -39,13 +44,13 @@ jobs:
           awk -v v="# $V" '$0==v{p=1;next} /^# /{p=0} p' docs/RELEASE-NOTES.md > notes.md
           gh release create "v$V" release/GurtColor-Setup-$V.exe release/GurtColor-Setup-$V.exe.blockmap release/latest.yml --title "Gurt Color $V" --notes-file notes.md --target "$GITHUB_SHA"
       - name: Update from the previous release
+        if: github.ref == 'refs/heads/main'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           V=$(node -p "require('./app/package.json').version")
           OLD=$(gh release list --json tagName --jq '.[].tagName' | grep -vx "v$V" | head -1)
           [ -n "$OLD" ] || { echo "nothing older to update from"; exit 0; }
           powershell -Command "Start-Process -Wait -FilePath 'C:/Program Files/Gurt Color/Uninstall Gurt Color.exe' -ArgumentList '/S'"; sleep 15
-          gh release download "$OLD" -p '*.exe' -D old
           powershell -Command "Start-Process -Wait -FilePath (Get-ChildItem old/*.exe).FullName -ArgumentList '/S'"
           rm -rf "/c/Program Files/Common Files/OFX/Plugins/GurtColor.ofx.bundle"
           node tests/update_smoke.js "C:/Program Files/Gurt Color/Gurt Color.exe" "$V"

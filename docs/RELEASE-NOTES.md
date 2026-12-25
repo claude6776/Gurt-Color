@@ -1,3 +1,14 @@
+# 2.0.0
+- Grade my ride: reads every clip, picks a look and evens out brightness and color across the ride. Review it, approve it, export it
+- Five ways to grade a batch, including matching one clip or a reference picture. Approved clips are never touched
+- Real playback, frame stepping, zoom, full screen, clipping warnings and four scopes
+- Much closer I-Log color, measured against Insta360's own LUT, which the app now finds for you. All 16 looks were retuned for it, so older grades will look different
+- New sliders: highlights, shadows, whites and blacks. Auto match can be fine-tuned or switched off in parts
+- Projects, autosave, crash recovery and finding moved clips
+- My looks: search, favorites, rename, duplicate, share, and import any .cube LUT
+- Export queue with time left, history, approved-only, custom bitrate and 10-bit. Finished files are checked
+- The Resolve effect uses the same new math and sliders
+
 # 1.3.1
 - Every release now has its update tested on Windows
 

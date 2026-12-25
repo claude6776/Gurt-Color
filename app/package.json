@@ -1,7 +1,7 @@
 {
   "name": "gurt-color",
   "productName": "Gurt Color",
-  "version": "1.3.1",
+  "version": "2.0.0",
   "description": "Fast color grading for Insta360 Ace Pro 2 footage",
   "author": "Gurt",
   "private": true,
