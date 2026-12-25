@@ -112,7 +112,7 @@ export default function Viewer({ onBanding }: { onBanding: (b: string) => void }
       {!clip && ready && <div className="empty"><h2>Drop your ride here</h2><p>Clips, a whole folder, or a saved project. Then press Grade my ride and Gurt makes them match.</p><button className="go" onClick={async () => add(await pick("clips"))}>Add clips</button></div>}
       {clip && !still && !playing && (clip.state === "failed" ? <div className="empty"><h2>Can't open this one</h2><p>{clip.error}</p><button onClick={() => { patch(path, () => ({ state: "new" })); }}>Try again</button></div>
         : clip.state === "missing" ? <div className="empty"><h2>This file moved</h2><p>{clip.path}</p><button onClick={() => relink()}>Find it</button></div> : <div className="empty"><span className="spin" /><p>Reading {clip.name}</p></div>)}
-      {making !== null && <div className="making glass"><span className="spin" />Getting smooth playback ready{making > 0.01 ? `, ${Math.round(making * 100)}%` : ""}. Exports always use your original.</div>}
+      {making !== null && <div className="making glass"><span className="spin" />Getting smooth playback ready{making > 0.01 ? `, ${Math.round(making * 100)}%` : ""}. Exports always use your original.<button onClick={() => call("stop_proxy")}>Stop</button></div>}
     </div>
     <div className="bar">
       <IconButton n="back" label="Back one frame (Left arrow)" disabled={!info?.seconds} onClick={() => hop(-1 / fps)} /><IconButton n={playing ? "pause" : "play"} fill label={playing ? "Pause (Space)" : "Play (Space)"} disabled={!info?.seconds || making !== null} onClick={toggle} /><IconButton n="next" label="Forward one frame (Right arrow)" disabled={!info?.seconds} onClick={() => hop(1 / fps)} />

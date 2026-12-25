@@ -406,13 +406,19 @@ class Engine:
                     last[0] = time.monotonic()
                     self.send({"event": "proxy", "path": path, "progress": x})
             try:
-                video.make_proxy(c["info"], f, int(height), tell, stop)
+                low = video.camera_preview(c["info"])
+                if not (low and video.copy_preview(low, f)):
+                    video.make_proxy(low or c["info"], f, int(height), tell, stop)
             except video.Cancelled:
                 return {"stopped": True}
             old = sorted(self.proxies.glob("*.mp4"), key=lambda p: p.stat().st_mtime)
             while len(old) > 1 and sum(p.stat().st_size for p in old) > PROXY_LIMIT:
                 old.pop(0).unlink(missing_ok=True)
         return {"file": f.name, "height": int(height)}
+
+    def do_stop_proxy(self):
+        self.stop_proxy.set()
+        return {}
 
     # ---- export queue ----
     def do_export(self, jobs, out, fmt="h265", height=0, quality="small", mbps=0, depth=8):

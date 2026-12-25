@@ -1,3 +1,7 @@
+# 2.0.1
+- Long clips play within seconds by using the small preview video (LRV) the camera saves beside each clip. Keep both files together
+- Stop button while a playback copy is being made
+
 # 2.0.0
 - Grade my ride: reads every clip, picks a look and evens out brightness and color across the ride. Review it, approve it, export it
 - Five ways to grade a batch, including matching one clip or a reference picture. Approved clips are never touched

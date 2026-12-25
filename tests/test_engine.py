@@ -516,3 +516,27 @@ def test_closing_the_app_mid_export_leaves_nothing_behind(tmp_path):
 def test_60_fps_files_do_not_double():
     a, b = (video.target_bits("h265", 3840, 2160, f, "small") for f in (30, 59.94))
     assert 38e6 < a < 42e6 and 1.4 * a < b < 1.6 * a
+
+
+def _low(src, out, vf="scale=1280:720", codec="libx264"):
+    video._run(["-v", "error", "-y", "-i", str(src), "-vf", vf + ",format=yuv420p", "-c:v", codec, "-c:a", "copy", "-f", "mp4", str(out)])
+
+
+def test_camera_preview_file_is_used_for_playback(engine, tmp_path, monkeypatch):
+    clip = tmp_path / "VID_20261225_161212_001.mp4"
+    shutil.copy(ROOT / "data" / "ride1_desert.mp4", clip)
+    _low(clip, tmp_path / "LRV_20261225_161212_001.lrv")
+    slow = []
+    monkeypatch.setattr(video, "make_proxy", lambda *a: slow.append(a) or a[1].write_bytes(b"x"))
+    f = engine.proxies / engine.do_proxy(str(clip), 720)["file"]
+    assert not slow and video.probe(f)["codec"] == "h264"
+    assert np.abs(video.grab(video.probe(clip), 1, 320).astype(float) - video.grab(video.probe(f), 1, 320)).mean() < 3
+
+
+@pytest.mark.parametrize("vf", ["scale=1280:720,eq=saturation=2:contrast=1.6", "scale=1280:720,trim=0:1"])
+def test_a_preview_that_does_not_match_is_ignored(vf, tmp_path):
+    clip = tmp_path / "VID_20261225_161212_002.mp4"
+    shutil.copy(ROOT / "data" / "ride1_desert.mp4", clip)
+    assert video.camera_preview(video.probe(clip)) is None  # none there
+    _low(clip, tmp_path / "LRV_20261225_161212_002.lrv", vf)
+    assert video.camera_preview(video.probe(clip)) is None

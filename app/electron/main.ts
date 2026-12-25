@@ -13,7 +13,7 @@ app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND , EXCLUDE g
 protocol.registerSchemesAsPrivileged([{ scheme: "gurt-play", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
 
 const COMMANDS = new Set(["hello", "bye", "diagnostics", "list", "meta", "open", "frame", "scan", "lut", "thumbs", "reference", "scan_all", "stop_scan", "direct", "look_add", "look_change", "look_import", "look_export",
-  "project_save", "project_open", "autosave", "relink", "find_lut", "set_conversion", "clear_conversion", "export_lut", "send_resolve", "proxy", "export", "cancel"]);
+  "project_save", "project_open", "autosave", "relink", "find_lut", "set_conversion", "clear_conversion", "export_lut", "send_resolve", "proxy", "stop_proxy", "export", "cancel"]);
 const dataDir = process.env.GURT_DATA || join(app.getPath("appData"), "Gurt Color");
 let win: BrowserWindow | null = null;
 let exporting = false, leaving = false;

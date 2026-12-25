@@ -268,6 +268,41 @@ def check_output(path, src, w, h):
         raise GradeError(f"The export didn't pass its check: {bad}. Nothing was saved.")
 
 
+def camera_preview(info) -> dict | None:
+    """The small LRV video Insta360 cameras save beside each clip, if it is really the same footage in the same color."""
+    p = Path(info["path"])
+    if not p.name.upper().startswith("VID_") or not info["seconds"]:
+        return None
+    want = "LRV_" + p.stem[4:]
+    try:
+        near = next((f for f in p.parent.iterdir() if f.stem.upper() == want.upper() and f.suffix.lower() in (".lrv", ".mp4")), None)
+        low = near and probe(near)
+        if not low or abs(low["seconds"] - info["seconds"]) > .5 or abs(low["width"] / low["height"] - info["width"] / info["height"]) > .03:
+            return None
+        for part in (.15, .5, .85):  # a different color mode or timing would make the preview lie about the export
+            t = info["seconds"] * part
+            if np.abs(grab(low, t, 32).astype(np.float32) - grab(info, t, 32)).mean() > 6:
+                return None
+        return low
+    except (GradeError, OSError):
+        return None
+
+
+def copy_preview(low, dest: Path) -> bool:
+    """Repackage a camera preview so it can play. Takes seconds because nothing is encoded."""
+    if low["codec"] != "h264" or low["pix"] not in ("yuv420p", "yuvj420p"):
+        return False
+    part, m = dest.with_name(dest.stem + ".part.mp4"), 1 if low["matrix"] == "bt709" or _matrix_in(low) else 6
+    r = _run(["-v", "error", "-y", "-i", low["path"], "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-bsf:v", f"h264_metadata=matrix_coefficients={m}:colour_primaries=1:transfer_characteristics=1", "-movflags", "+faststart", str(part)], 600)
+    try:
+        if r.returncode == 0:
+            os.replace(part, dest)
+            return True
+        return False
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def make_proxy(info, dest: Path, height: int, progress=lambda f: None, cancel: threading.Event | None = None):
     """A small, ungraded, quick-to-seek copy for smooth playback. Exports never read it."""
     cancel = cancel or threading.Event()

@@ -55,7 +55,7 @@ The effect also works alone: Auto balance, Next suggested look and all 16 looks 
 - The Ace Pro 2 records 8-bit I-Log, so extreme grades can band in smooth skies. The app warns you.
 - Resolve's free version doesn't allow custom docked panels, so this uses an OpenFX effect.
 - One grade covers a whole clip. If the light changes a lot during it, the app says so. Split the clip to grade each part.
-- Smooth playback uses a small copy made the first time you press play. Exports always use the original.
+- Smooth playback uses a small copy made the first time you press play. That takes a while for long clips, unless the camera's matching `LRV_` file is in the same folder. Exports always use the original.
 - The scene model recognizes objects, not lighting. Pixel measurements do most of the work and the model only nudges them.
 - The effect runs on the CPU inside Resolve.
 
