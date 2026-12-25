@@ -148,7 +148,10 @@ class Cancelled(Exception):
 
 
 def export(info, lut, out_dir, *, fmt="h265", height=0, suffix="graded", progress=lambda f: None, cancel: threading.Event | None = None) -> dict:
-    """Stream decode -> LUT -> encode. The source is never touched and nothing is overwritten."""
+    """Stream decode -> LUT -> encode. The source is never touched and nothing is overwritten.
+
+    lut=None only changes the format: colors stay as recorded, so I-Log is still I-Log.
+    """
     cancel = cancel or threading.Event()
     folder = Path(out_dir)
     if not folder.is_dir():
@@ -179,9 +182,12 @@ def export(info, lut, out_dir, *, fmt="h265", height=0, suffix="graded", progres
     audio = [] if still else ["-map", "0:a?", "-c:a", "copy" if info["audio"] in ("aac", "mp3", "ac3", "alac") else "aac", *([] if info["audio"] in ("aac", "mp3", "ac3", "alac") else ["-b:a", "320k"])]
     problem = ""
     with tempfile.TemporaryDirectory(prefix="gurt_", ignore_cleanup_errors=True) as tmp:
-        write_cube(Path(tmp) / "g.cube", lut, "Gurt Color")  # relative name: Windows paths break FFmpeg filter syntax
+        if lut is not None:
+            write_cube(Path(tmp) / "g.cube", lut, "Gurt Color")  # relative name: Windows paths break FFmpeg filter syntax
         # float + tetrahedral is FFmpeg's vectorized LUT path, over twice as fast as trilinear and within a level of it
         vf = f"scale={w}:{h}:flags={'lanczos' if (w, h) != (info['width'], info['height']) else 'bilinear'}+accurate_rnd+full_chroma_int{_matrix_in(info)},format=gbrpf32le,lut3d=file=g.cube:interp=tetrahedral,{tail}"
+        if lut is None:  # no trip through RGB
+            vf = f"scale={w}:{h}:flags=lanczos+accurate_rnd{_matrix_in(info)}:out_color_matrix=bt709:out_range=tv,{tail.split(',', 1)[1]}"
         try:
             for hw, enc, label in attempts:
                 err = open(Path(tmp) / "err.txt", "w+b")

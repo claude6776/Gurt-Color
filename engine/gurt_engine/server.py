@@ -245,9 +245,12 @@ class Engine:
                     if f - last[0] >= .005:
                         last[0] = f
                         tell("running", progress=f)
-                g = self.grade_for(j["path"], j.get("grade"), j.get("how", "same"))
+                raw = j.get("how") == "raw"
+                g = {"look": "Ungraded"} if raw else self.grade_for(j["path"], j.get("grade"), j.get("how", "same"))
                 info = self.usable(j["path"])["info"]
-                r = video.export(info, bake(g, self.conv), out, fmt=fmt, height=height, progress=progress, cancel=cancel)
+                if raw and info["image"]:
+                    raise GradeError("Stills already open in Resolve.")
+                r = video.export(info, None if raw else bake(g, self.conv), out, suffix="for Resolve" if raw else "graded", fmt=fmt, height=height, progress=progress, cancel=cancel)
                 done += 1
                 tell("done", progress=1, out=r["path"], encoder=r["encoder"], look=g["look"])
             except video.Cancelled:

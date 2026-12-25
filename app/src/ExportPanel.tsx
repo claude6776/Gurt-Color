@@ -10,6 +10,8 @@ const remember = (k: string, d: string) => { try { return localStorage.getItem(k
 
 export default function ExportPanel({ jobs, current, onClose }: { jobs: Job[]; current: Job | null; onClose: () => void }) {
   const [scope, setScope] = useState<"one" | "all">(jobs.length > 1 ? "all" : "one");
+  const [kind, setKind] = useState("graded");
+  const raw = kind === "raw";
   const [how, setHow] = useState("own");
   const [fmt, setFmt] = useState(() => remember("fmt", "h265"));
   const [height, setHeight] = useState(() => remember("height", "0"));
@@ -39,8 +41,9 @@ export default function ExportPanel({ jobs, current, onClose }: { jobs: Job[]; c
     try {
       try { localStorage.setItem("fmt", fmt); localStorage.setItem("height", height); } catch {}
       await call("export", {
-        out, fmt, height: +height,
+        out, fmt: raw ? "h264" : fmt, height: raw ? 0 : +height,
         jobs: list.map((j) => {
+          if (raw) return { path: j.path, how: "raw" };
           if (scope === "one") return { path: j.path, grade: current!.grade, how: "same" };
           if (how === "own") return { path: j.path, grade: j.grade ?? j.pending, how: j.grade ? "same" : j.pending ? "match" : "auto" };
           return { path: j.path, grade: current?.grade, how };
@@ -55,16 +58,18 @@ export default function ExportPanel({ jobs, current, onClose }: { jobs: Job[]; c
   return (
     <div className="veil"><div className="sheet glass" role="dialog" aria-label="Export">
       <h2>Export</h2>
+      {opts(kind, setKind, [["graded", "Graded video"], ["raw", "For Resolve"]], "Export type")}
+      {raw && <p>Makes H.264 copies that free Resolve can open. No grade is added, so grade them in Resolve with the Gurt Color effect. Sound is kept and your originals stay untouched.</p>}
       {jobs.length > 1 && opts(scope, (s) => setScope(s as any), [["all", `All ${jobs.length} clips`], ["one", "This clip"]], "Clips")}
-      {scope === "all" && <label className="field">Grade
+      {!raw && scope === "all" && <label className="field">Grade
         <select id="how" value={how} disabled={busy} onChange={(e) => setHow(e.target.value)}>
           <option value="own">Each clip's own grade (auto for untouched clips)</option>
           <option value="match">This look, matched to each clip</option>
           <option value="auto">Best look per clip</option>
           <option value="same">This exact grade on everything</option>
         </select></label>}
-      {opts(fmt, setFmt, [["h265", "H.265"], ["h264", "H.264"], ["prores", "ProRes"]], "Format")}
-      {opts(height, setHeight, [["0", "Original size"], ["2160", "4K"], ["1440", "1440p"], ["1080", "1080p"]], "Size")}
+      {!raw && opts(fmt, setFmt, [["h265", "H.265"], ["h264", "H.264"], ["prores", "ProRes"]], "Format")}
+      {!raw && opts(height, setHeight, [["0", "Original size"], ["2160", "4K"], ["1440", "1440p"], ["1080", "1080p"]], "Size")}
       <button className="path" onClick={folder} disabled={busy}>{out || "Choose a folder"}</button>
       {rows.length > 0 && <div className="rows">{rows.map((r, i) => (
         <div key={i} className={"xrow " + r.state}><span title={r.name}>{r.name}</span>

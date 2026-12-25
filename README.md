@@ -4,7 +4,7 @@ Fast color grading for Insta360 Ace Pro 2 footage on Windows, with an effect for
 
 ## Install
 1. Close DaVinci Resolve.
-2. Run `GurtColor-Setup-1.0.0.exe`. Windows may warn that the publisher is unknown because the installer isn't signed: choose More info, Run anyway.
+2. Run `GurtColor-Setup-1.1.0.exe`. Windows may warn that the publisher is unknown because the installer isn't signed: choose More info, Run anyway.
 3. Open Gurt Color and click **Add Insta360's I-Log LUT**. Download the Ace Pro 2 I-Log LUT from Insta360's site first. Until you add it, the app uses an estimate.
 
 ## Grade
@@ -15,6 +15,8 @@ Fast color grading for Insta360 Ace Pro 2 footage on Windows, with an effect for
 5. **Export video**, or **Save LUT** for another editor. A saved LUT already includes the I-Log conversion, so don't convert twice.
 
 ## Resolve
+If clips import as sound only, free Resolve on Windows can't read their H.265 video. Use **Export video, For Resolve** to make ungraded H.264 copies and import those.
+
 1. In Gurt Color, press **Send to Resolve**.
 2. On Resolve's Color page, open Effects, find **Gurt Color** and drag it onto a clean node.
 3. Press **Load from Gurt Color**. Every setting stays editable.

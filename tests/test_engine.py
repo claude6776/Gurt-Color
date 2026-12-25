@@ -270,3 +270,14 @@ def test_truncated_clip_does_not_hang(engine, clips, tmp_path):
     p.write_bytes(data[: len(data) // 2])
     r = engine.handle({"id": 1, "cmd": "open", "args": {"path": str(p)}})
     assert "ok" in r and r["ok"]["frames"]
+
+
+def test_for_resolve_copy_keeps_ilog_colors(engine, tmp_path):
+    src = make(tmp_path / "s.mp4", "-i", str(ROOT / "data/desert_ilog_sample.mp4"), "-t", "1", "-vf", "scale=1920:1080", "-c:v", "libx265", "-crf", "12", "-x265-params", "log-level=error", "-c:a", "copy")
+    assert video.probe(src)["codec"] == "hevc"
+    done, _ = run_export(engine, [{"path": str(src), "how": "raw"}], tmp_path, fmt="h264")
+    o = video.probe(done[0]["out"])
+    assert (o["codec"], o["pix"], o["audio"], o["width"]) == ("h264", "yuv420p", "aac", 1920)
+    a, b = (video.grab(video.probe(p), .5).astype(float) for p in (src, done[0]["out"]))
+    assert np.abs(a.mean((0, 1)) - b.mean((0, 1))).max() < .5 and np.abs(a - b).mean() < 1.5
+    assert analysis.detect_mode(analysis.sample([b.astype(np.uint8)])) == "log"
