@@ -40,11 +40,12 @@ hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 2px 0; }
 input[type=range] { width: 100%; margin: 0; height: 24px; accent-color: var(--red); }
 .band { color: #ffc58a; } .band.high { color: #ff9aa6; }
 .presets { display: flex; flex-wrap: wrap; gap: 6px; } .presets span { display: flex; border: 1px solid var(--line); border-radius: 9px; max-width: 100%; } .presets button:first-child { border: 0; background: none; overflow: hidden; text-overflow: ellipsis; padding-right: 2px; }
-.toast { position: fixed; bottom: 22px; left: 50%; translate: -50% 0; padding: 11px 18px; z-index: 20; max-width: 560px; } .toast.bad { border-color: #ff6f80; }
+.toast { position: fixed; top: 26px; left: 50%; translate: -50% 0; padding: 11px 18px; z-index: 20; max-width: 560px; } .toast.bad { border-color: #ff6f80; }
 .veil { position: fixed; inset: 0; background: #0009; display: grid; place-items: center; z-index: 10; }
 .sheet { width: min(560px, calc(100vw - 40px)); max-height: calc(100vh - 40px); padding: 22px; display: grid; gap: 14px; background: #1d1922; overflow-y: auto; }
 .field { display: grid; gap: 6px; } .path { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rows { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; } .xrow { position: relative; display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 8px 10px; background: #0004; border-radius: 9px; overflow: hidden; }
 .xrow span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .xrow em { font-style: normal; color: var(--dim); } .xrow button { min-height: 0; padding: 3px 10px; } .xrow small { grid-column: 1/-1; color: #ff9aa6; } .xrow i { position: absolute; left: 0; bottom: 0; height: 3px; background: linear-gradient(90deg, var(--red), var(--violet)); }
 .acts { display: flex; justify-content: flex-end; gap: 8px; }
+::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #ffffff2e; border-radius: 9px; border: 2px solid #0000; background-clip: padding-box; } ::-webkit-scrollbar-corner { background: none; }
 .fatal { margin: 20vh auto; max-width: 480px; padding: 28px; display: grid; gap: 10px; }

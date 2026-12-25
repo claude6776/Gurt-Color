@@ -12,10 +12,6 @@
     "start": "npm run build && electron .",
     "installer": "npm run build && electron-builder --win nsis --x64"
   },
-  "dependencies": {
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
-  },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
@@ -25,6 +21,54 @@
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "typescript": "^5.9.3",
-    "vite": "^8.4.6"
+    "vite": "^8.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "build": {
+    "appId": "com.gurt.color",
+    "productName": "Gurt Color",
+    "directories": {
+      "output": "../release",
+      "buildResources": "res"
+    },
+    "files": [
+      "build/**/*",
+      "package.json"
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "npmRebuild": false,
+    "publish": null,
+    "extraResources": [
+      {
+        "from": "../build/engine",
+        "to": "engine"
+      },
+      {
+        "from": "../build/GurtColor.ofx.bundle",
+        "to": "GurtColor.ofx.bundle"
+      },
+      {
+        "from": "../docs/THIRD-PARTY.md",
+        "to": "THIRD-PARTY.md"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "res/icon.ico",
+      "artifactName": "GurtColor-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "include": "res/installer.nsh",
+      "shortcutName": "Gurt Color"
+    }
   }
 }

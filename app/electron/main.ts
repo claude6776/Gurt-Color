@@ -5,6 +5,8 @@ import { Engine } from "./engine";
 
 // GPU drivers vary; a black preview is worse than a slower one, so allow the software fallback.
 app.commandLine.appendSwitch("enable-unsafe-swiftshader");
+// Nothing here needs the internet, so stop Chromium's own background downloads too.
+for (const s of ["disable-component-update", "disable-background-networking", "disable-domain-reliability"]) app.commandLine.appendSwitch(s);
 const COMMANDS = new Set(["hello", "list", "open", "frame", "scan", "lut", "thumbs", "reference", "export_lut", "send_resolve", "set_conversion", "clear_conversion", "presets", "export", "cancel"]);
 let win: BrowserWindow | null = null;
 let exporting = false;
@@ -22,7 +24,7 @@ else {
     Menu.setApplicationMenu(null);
     win = new BrowserWindow({
       width: 1440, height: 900, minWidth: 980, minHeight: 640, backgroundColor: "#121014", title: "Gurt Color", show: false,
-      webPreferences: { preload: join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false },
+      webPreferences: { preload: join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
     });
     win.once("ready-to-show", () => win?.show());
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));

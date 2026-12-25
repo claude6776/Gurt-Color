@@ -3,7 +3,8 @@ import { call, clock, floats, Frame, frame, Grade, Hello, Info, paths, pick, Rea
 import ExportPanel, { useEngineEvents } from "./ExportPanel";
 import { Painter } from "./gl";
 
-type Clip = { path: string; name: string; state: "new" | "loading" | "ready" | "failed"; error?: string; info?: Info; frames?: Frame[]; grade?: Grade; read?: Read; undo: Grade[] };
+type Clip = { path: string; name: string; state: "new" | "loading" | "ready" | "failed"; error?: string; info?: Info; frames?: Frame[]; grade?: Grade; read?: Read; undo: Grade[]; pending?: Style };
+type Style = Pick<Grade, "look" | "custom" | "tweaks">;
 const base = (p: string) => p.split(/[\\/]/).pop()!;
 const LABEL: Record<string, string> = { strength: "Look strength", exposure: "Exposure", warmth: "Warmth", tint: "Tint", contrast: "Contrast", saturation: "Saturation" };
 const KEEP = 6; // clips whose frames stay in memory
@@ -42,12 +43,12 @@ export default function App() {
       if (h.note) say(h.note, true);
       call("presets").then((r) => setPresets(r.presets)).catch(oops);
       try {
-        const s = JSON.parse(localStorage.getItem("session") ?? "[]") as { path: string; grade?: Grade }[];
-        if (Array.isArray(s) && s.length) setClips(s.filter((x) => typeof x?.path === "string").map((x) => ({ path: x.path, name: base(x.path), state: "new", grade: x.grade, undo: [] })));
+        const s = JSON.parse(localStorage.getItem("session") ?? "[]") as { path: string; grade?: Grade; pending?: Style }[];
+        if (Array.isArray(s) && s.length) setClips(s.filter((x) => typeof x?.path === "string").map((x) => ({ path: x.path, name: base(x.path), state: "new", grade: x.grade, pending: x.pending, undo: [] })));
       } catch {}
     }).catch((e) => setFatal(e.message));
   }, [oops, say]);
-  useEffect(() => { if (!hello) return; const t = setTimeout(() => { try { localStorage.setItem("session", JSON.stringify(clips.map((c) => ({ path: c.path, grade: c.grade })))); } catch {} }, 400); return () => clearTimeout(t); }, [clips, hello]);
+  useEffect(() => { if (!hello) return; const t = setTimeout(() => { try { localStorage.setItem("session", JSON.stringify(clips.map((c) => ({ path: c.path, grade: c.grade, pending: c.pending })))); } catch {} }, 400); return () => clearTimeout(t); }, [clips, hello]);
   useEngineEvents((m) => { if (m.event === "engine_down") say("The color engine stopped. It restarts on your next click.", true); });
 
   const add = useCallback(async (p: string[]) => {
@@ -75,7 +76,7 @@ export default function App() {
     patch(path, () => ({ state: "loading" }));
     call("open", { path }).then((r) => patch(path, (c) => ({
       state: "ready", info: r.info, frames: r.frames.map(frame), read: r,
-      grade: c.grade ?? { look: r.ranked[0], custom: null, balance: r.balance, match: 100, mode: r.mode, tweaks: Object.fromEntries(Object.entries(hello.tweaks).map(([k, v]) => [k, v[2]])) },
+      grade: c.grade ?? { look: r.ranked[0], custom: null, balance: r.balance, match: 100, mode: r.mode, tweaks: Object.fromEntries(Object.entries(hello.tweaks).map(([k, v]) => [k, v[2]])), ...c.pending }, pending: undefined,
     }))).catch((e) => patch(path, () => ({ state: "failed", error: e.message })));
   }, [clip?.path, clip?.state, hello, patch]); // eslint-disable-line
 
@@ -150,6 +151,11 @@ export default function App() {
     if (!p) return;
     try { await call("set_conversion", { path: p }); setHello((h) => h && { ...h, conversion: true }); say("Insta360 LUT added. Rescan clips to rebalance them."); } catch (e) { oops(e); }
   }
+  function useOnAll() {
+    const { look, custom, tweaks } = grade!, style = { look, custom, tweaks };
+    setClips((cs) => cs.map((c) => (c.path === sel ? c : c.grade ? { ...c, undo: [...c.undo.slice(-49), c.grade], grade: { ...c.grade, ...style } } : { ...c, pending: style })));
+    say(`Look copied to ${clips.length - 1} other clip${clips.length > 2 ? "s" : ""}. Each keeps its own auto match.`);
+  }
   async function exportLut() {
     const p = await save(`${clip!.name.replace(/\.[^.]+$/, "")} ${grade!.look}.cube`);
     if (p) try { await call("export_lut", { grade, out: p, title: grade!.look }); say("LUT saved."); } catch (e) { oops(e); }
@@ -181,7 +187,7 @@ export default function App() {
         <div className="two"><button onClick={async () => add(await pick("clips"))}>Add clips</button><button onClick={async () => add(await pick("folder"))}>Add folder</button></div>
         <div className="clips" role="listbox" aria-label="Clips">{clips.map((c) => (
           <div key={c.path} role="option" aria-selected={c.path === sel} className={c.state}>
-            <button title={c.path} onClick={() => setSel(c.path)}><b>{c.name}</b><small>{c.state === "loading" ? "Loading" : c.state === "failed" ? "Can't open" : c.grade?.look === "Custom" ? "Matched look" : c.grade?.look ?? "Not graded yet"}</small></button>
+            <button title={c.path} onClick={() => setSel(c.path)}><b>{c.name}</b><small>{c.state === "loading" ? "Loading" : c.state === "failed" ? "Can't open" : c.grade?.look === "Custom" ? "Matched look" : c.grade?.look ?? (c.pending ? (c.pending.look === "Custom" ? "Matched look" : c.pending.look) : "Not graded yet")}</small></button>
             <button className="x" aria-label={`Remove ${c.name}`} onClick={() => { setClips((cs) => cs.filter((x) => x.path !== c.path)); if (c.path === sel) { const i = clips.indexOf(c); setSel((clips[i + 1] ?? clips[i - 1])?.path ?? ""); } }}>×</button>
           </div>))}</div>
         <div className="status">
@@ -213,6 +219,7 @@ export default function App() {
         {hello && Object.entries(hello.tweaks).map(([k, [lo, hi, d]]) => <Slider key={k} id={k} label={LABEL[k]} lo={lo} hi={hi} home={d} v={grade?.tweaks[k] ?? d} set={(v) => edit(k, (g) => ({ tweaks: { ...g.tweaks, [k]: v } }))} />)}
         {banding !== "low" && grade && <p className={"band " + banding}>{banding === "high" ? "Skies may band. Ease off strength or contrast." : "Check smooth skies for banding."}</p>}
         <div className="two"><button onClick={undo} disabled={!clip?.undo.length}>Undo</button><button onClick={() => edit("reset", () => ({ match: 100, tweaks: Object.fromEntries(Object.entries(hello!.tweaks).map(([k, v]) => [k, v[2]])) }))}>Reset</button></div>
+        {clips.length > 1 && <button onClick={useOnAll}>Use this look on all clips</button>}
         <button onClick={() => reference()}>Match a reference image</button>
         {naming === null ? <button onClick={() => setNaming("")}>Save as preset</button> : <form className="two" onSubmit={(e) => { e.preventDefault(); if (naming.trim()) preset(naming); }}><input id="preset-name" autoFocus placeholder="Preset name" maxLength={60} value={naming} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setNaming(null)} /><button disabled={!naming.trim()}>Save</button></form>}
         {Object.keys(presets).length > 0 && <div className="presets">{Object.entries(presets).map(([n, p]) => <span key={n}><button onClick={() => edit("preset", () => p)}>{n}</button><button className="x" aria-label={`Delete ${n}`} onClick={() => call("presets", { remove: n }).then((r) => setPresets(r.presets)).catch(oops)}>×</button></span>)}</div>}
@@ -222,7 +229,7 @@ export default function App() {
         <button className="go" onClick={() => setExporting(true)}>Export video</button>
       </fieldset></aside>
       {toast && <div className={"toast glass" + (toast.bad ? " bad" : "")} role="status">{toast.text}</div>}
-      {exporting && <ExportPanel jobs={clips.filter((c) => c.state !== "failed").map((c) => ({ path: c.path, name: c.name, grade: c.grade ?? null }))} current={clip ? { path: clip.path, name: clip.name, grade: grade ?? null } : null} onClose={() => setExporting(false)} />}
+      {exporting && <ExportPanel jobs={clips.filter((c) => c.state !== "failed").map((c) => ({ path: c.path, name: c.name, grade: c.grade ?? null, pending: c.pending }))} current={clip ? { path: clip.path, name: clip.name, grade: grade ?? null } : null} onClose={() => setExporting(false)} />}
     </div>
   );
 }

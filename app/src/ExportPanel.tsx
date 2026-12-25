@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { call, Grade, onEvent, pick, reveal } from "./api";
 
-export type Job = { path: string; name: string; grade: Grade | null };
+export type Job = { path: string; name: string; grade: Grade | null; pending?: Partial<Grade> };
 type Row = { name: string; state: string; progress: number; error?: string; out?: string; look?: string; encoder?: string };
 const listeners = new Set<(m: any) => void>();
 onEvent((m) => listeners.forEach((f) => f(m)));
@@ -22,19 +22,27 @@ export default function ExportPanel({ jobs, current, onClose }: { jobs: Job[]; c
     if (m.event === "export_end") { setBusy(false); setNote(m.cancelled ? "Stopped. Finished clips are kept." : `${m.done} done${m.failed ? `, ${m.failed} failed` : ""}.`); }
     if (m.event === "engine_down" && busy) { setBusy(false); setNote("The color engine stopped, so the export did too. Finished clips are kept."); }
   });
+  const began = useRef(0);
+  const [left, setLeft] = useState("");
+  useEffect(() => { // time left, from the average speed so far
+    const total = rows.reduce((a, r) => a + (["done", "failed"].includes(r.state) ? 1 : r.progress), 0);
+    const s = (Date.now() - began.current) / 1000;
+    const rest = total > 0 ? (s / total) * (rows.length - total) : 0;
+    setLeft(busy && s > 4 && total > 0.03 ? (rest > 90 ? `About ${Math.round(rest / 60)} min left` : `About ${Math.max(5, Math.round(rest / 5) * 5)} sec left`) : busy ? "Working" : "");
+  }, [rows, busy]);
   const list = scope === "all" ? jobs : current ? [current] : [];
   async function folder() { const [p] = await pick("folder"); if (p) { setOut(p); try { localStorage.setItem("out", p); } catch {} } }
   async function start() {
     setNote("");
     setRows(list.map((j) => ({ name: j.name, state: "waiting", progress: 0 })));
-    setBusy(true);
+    setBusy(true); began.current = Date.now();
     try {
       try { localStorage.setItem("fmt", fmt); localStorage.setItem("height", height); } catch {}
       await call("export", {
         out, fmt, height: +height,
         jobs: list.map((j) => {
           if (scope === "one") return { path: j.path, grade: current!.grade, how: "same" };
-          if (how === "own") return { path: j.path, grade: j.grade, how: j.grade ? "same" : "auto" };
+          if (how === "own") return { path: j.path, grade: j.grade ?? j.pending, how: j.grade ? "same" : j.pending ? "match" : "auto" };
           return { path: j.path, grade: current?.grade, how };
         }),
       });
@@ -63,7 +71,7 @@ export default function ExportPanel({ jobs, current, onClose }: { jobs: Job[]; c
           <em>{r.state === "running" ? `${Math.round(r.progress * 100)}%` : r.state === "done" ? [r.look, r.encoder].filter(Boolean).join(", ") : r.state}</em>
           {r.out && <button onClick={() => reveal(r.out!)}>Show</button>}
           {r.error && <small>{r.error}</small>}<i style={{ width: `${r.progress * 100}%` }} /></div>))}</div>}
-      <p role="status">{note}</p>
+      <p role="status">{note || left}</p>
       <div className="acts">{busy ? <button onClick={() => call("cancel")}>Stop</button> : <button onClick={onClose}>Close</button>}
         <button className="go" disabled={busy || !out || !list.length} onClick={start}>{busy ? "Exporting" : `Export ${list.length} clip${list.length === 1 ? "" : "s"}`}</button></div>
     </div></div>
