@@ -1,0 +1,30 @@
+{
+  "name": "gurt-color",
+  "productName": "Gurt Color",
+  "version": "1.0.0",
+  "description": "Fast color grading for Insta360 Ace Pro 2 footage",
+  "author": "Gurt",
+  "private": true,
+  "main": "build/main.js",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build && esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outdir=build",
+    "start": "npm run build && electron .",
+    "installer": "npm run build && electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.6"
+  }
+}

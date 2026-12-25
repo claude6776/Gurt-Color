@@ -13,6 +13,7 @@ import sys
 import threading
 import traceback
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,7 @@ from .color import LOOKS, TWEAKS, GradeError, apply_lut, bake, banding_risk, cle
 from .scene import StatsOnly, load_provider, scan_safe
 
 CLIP_CACHE = 12
+SLOW = {"open", "frame", "scan", "reference", "list"}
 b64 = lambda a: base64.b64encode(a.tobytes()).decode()
 
 
@@ -285,14 +287,18 @@ def main():
         with wl:
             out.write(json.dumps(m, separators=(",", ":")).encode() + b"\n")
             out.flush()
-    e = Engine(send)
+    e, pool = Engine(send), ThreadPoolExecutor(2)
     for line in sys.stdin.buffer:
         if line.strip():
             try:
                 msg = json.loads(line)
             except ValueError:
                 continue
-            send(e.handle(msg))
+            if isinstance(msg, dict) and msg.get("cmd") in SLOW:
+                pool.submit(lambda m=msg: send(e.handle(m)))  # sliders stay live while a clip loads
+            else:
+                send(e.handle(msg))
+    pool.shutdown(wait=False, cancel_futures=True)
     e.cancel.set()  # the app closed: stop FFmpeg and clean up its partial file
     if e.job:
         e.job.join(8)
