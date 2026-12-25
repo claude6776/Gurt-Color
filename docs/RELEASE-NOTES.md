@@ -7,6 +7,7 @@
 - Projects, autosave, crash recovery and finding moved clips
 - My looks: search, favorites, rename, duplicate, share, and import any .cube LUT
 - Export queue with time left, history, approved-only, custom bitrate and 10-bit. Finished files are checked
+- 60 fps exports are about a quarter smaller
 - The Resolve effect uses the same new math and sliders
 
 # 1.3.1

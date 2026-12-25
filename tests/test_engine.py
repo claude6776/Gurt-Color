@@ -511,3 +511,8 @@ def test_closing_the_app_mid_export_leaves_nothing_behind(tmp_path):
     assert list(out.iterdir())
     p.stdin.close(); p.wait(20)
     assert not list(out.iterdir())
+
+
+def test_60_fps_files_do_not_double():
+    a, b = (video.target_bits("h265", 3840, 2160, f, "small") for f in (30, 59.94))
+    assert 38e6 < a < 42e6 and 1.4 * a < b < 1.6 * a

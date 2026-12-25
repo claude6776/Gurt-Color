@@ -137,10 +137,12 @@ def pick_encoder(fmt: str, depth: int = 8) -> tuple[str, str]:
 
 
 def target_bits(fmt: str, w: int, h: int, fps: float, quality: str, mbps: float = 0) -> int:
-    """Balanced is about 118 Mbps for 4K30 H.264 and 73 for H.265. Small is about 65 and 40."""
+    """Balanced is about 118 Mbps for 4K30 H.264 and 73 for H.265. Small is about 65 and 40.
+    Twice the frames need about 1.5 times the data, not double, because neighboring frames are so alike."""
     if quality == "custom":
         return int(min(max(mbps, 2), 400) * 1e6)
-    return int(w * h * min(max(fps or 30, 24), 120) * (.475 if fmt == "h264" else .292) * QUALITY[quality])
+    rate = 30 * (min(max(fps or 30, 24), 120) / 30) ** .6
+    return int(w * h * rate * (.475 if fmt == "h264" else .292) * QUALITY[quality])
 
 
 def encoder_args(name: str, bits: int, quality: str) -> list[str]:

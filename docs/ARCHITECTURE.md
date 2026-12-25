@@ -23,7 +23,7 @@ Electron app (app/) --JSON lines over stdin/stdout--> Python engine (engine/) --
 6. Baked to 33 points. Exports apply it in float and dither once, when going to 8 or 10 bits.
 
 ## Gurt Director
-`director.py`. Every clip is sampled, graded with a candidate look and summarized by brightness, contrast, color balance and saturation. A shared look is chosen by its scene scores across the whole ride. Each clip is then nudged toward the ride's middle, within the limits above and less between day, indoor and night. The 0 to 100 match score is the average distance between neighbors, before and after. It measures evenness, not taste.
+`director.py`. Every clip is sampled, graded with a candidate look and summarized by brightness, contrast, color balance and saturation. A shared look is chosen by its scene scores across the whole ride. Each clip is then nudged toward the ride's middle, within the limits above and less between day, indoor and night. The 0 to 100 match score is the average distance between neighbors in the same light, before and after. It measures evenness, not taste.
 
 Grades stay constant through a clip. A grade that changes over time pumps visibly when the camera turns from sky to ground, so clips with big light changes get a warning instead.
 

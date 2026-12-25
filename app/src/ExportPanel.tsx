@@ -27,7 +27,7 @@ export default function ExportPanel({ onClose }: { onClose: () => void }) {
     } catch (e) { oops(e); }
   };
   const i = list.filter((c) => c.info && c.info.seconds), guess = f === "prores" || quality === "custom" ? (quality === "custom" && f !== "prores" ? i.reduce((a, c) => a + (c.info!.seconds * mbps) / 8, 0) : 0)
-    : i.reduce((a, c) => { const n = c.info!, k = +height && !raw ? Math.min(1, +height / Math.min(n.width, n.height)) : 1; const fps = Math.min(120, Math.max(24, n.fps || 30)); return a + (n.seconds * n.width * n.height * k * k * fps * BITS[f] * TIMES[quality]) / 8e6; }, 0);
+    : i.reduce((a, c) => { const n = c.info!, k = +height && !raw ? Math.min(1, +height / Math.min(n.width, n.height)) : 1; const fps = 30 * (Math.min(120, Math.max(24, n.fps || 30)) / 30) ** 0.6; return a + (n.seconds * n.width * n.height * k * k * fps * BITS[f] * TIMES[quality]) / 8e6; }, 0);
   const over = !s.exporting && s.rows.length > 0;
   return <Sheet title="Export" onClose={onClose}>
     <Seg label="Export page" v={tab} set={setTab} options={[["new", "New"], ["queue", live.length ? `Queue ${live.length}` : "Queue"], ["past", "History"]]} />
