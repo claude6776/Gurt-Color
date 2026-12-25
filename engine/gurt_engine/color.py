@@ -18,7 +18,10 @@ PIVOT = 0.435
 LOOKS = json.loads((Path(__file__).parent / "looks.json").read_text("utf-8"))
 BY_NAME = {k["name"]: k for k in LOOKS}
 TWEAKS = {"strength": (0, 150, 100), "exposure": (-50, 50, 0), "warmth": (-50, 50, 0),
-          "tint": (-50, 50, 0), "contrast": (-50, 50, 0), "saturation": (-50, 50, 0)}
+          "tint": (-50, 50, 0), "contrast": (-50, 50, 0), "saturation": (-50, 50, 0),
+          "highlights": (-50, 50, 0), "shadows": (-50, 50, 0), "whites": (-50, 50, 0), "blacks": (-50, 50, 0)}
+FIXES = ("exposure", "blacks", "cast")  # auto match corrections that can be switched off one by one
+TRIMS = ("exposure", "warmth", "tint")  # small per-clip nudges Gurt Director adds so neighbors match
 NEUTRAL_BALANCE = {"lift": 0.0, "gain": [1.0, 1.0, 1.0], "gamma": 0.0}
 
 
@@ -28,7 +31,7 @@ class GradeError(ValueError):
 
 def default_grade(mode: str = "log") -> dict:
     return {"look": "Clean natural", "custom": None, "tweaks": {k: v[2] for k, v in TWEAKS.items()},
-            "balance": copy.deepcopy(NEUTRAL_BALANCE), "match": 100, "mode": mode}
+            "balance": copy.deepcopy(NEUTRAL_BALANCE), "match": 100, "mode": mode, "fix": {k: True for k in FIXES}, "trim": {k: 0.0 for k in TRIMS}, "lut": None}
 
 
 def _num(v, lo, hi, what):
@@ -58,9 +61,13 @@ def clean_grade(g: dict | None) -> dict:
         o["balance"] = {"lift": _num(b["lift"], -.3, .3, "lift"), "gain": [_num(x, .3, 3, "gain") for x in b["gain"]], "gamma": _num(b["gamma"], -.5, 1, "gamma")}
         if len(o["balance"]["gain"]) != 3:
             raise GradeError("That grade is damaged.")
+        o["fix"] = {k: bool((g.get("fix") or {}).get(k, True)) for k in FIXES}
+        o["trim"] = {k: _num((g.get("trim") or {}).get(k, 0), -50, 50, k) for k in TRIMS}
         o["look"] = g.get("look", o["look"])
         if o["look"] == "Custom":
             o["custom"] = clean_look(g["custom"])
+        elif o["look"] == "LUT":
+            o["lut"] = str(g["lut"])
         elif o["look"] not in BY_NAME:
             raise GradeError(f"Unknown look: {o['look']}")
     except (KeyError, TypeError, AttributeError) as e:
@@ -130,15 +137,18 @@ def apply_lut(lut: np.ndarray, rgb: np.ndarray) -> np.ndarray:
 
 
 # ---- I-Log conversion ----
-def _lin(y):
-    return .18 * np.exp2((y - .42) * 9.5)
+# ESTIMATE. Insta360 publishes a LUT for the Ace Pro 2 but no curve or gamut, so these 12 numbers were fitted to
+# that LUT's behavior: greys land within 1/255, ordinary colors within about 3/255 on average (tests/test_official_lut.py).
+_CURVE = (.3696, 7.3517, .5583, 1.0207, -.0115)
+_POWER = 1.0448
+_MIX = np.array([[1.9956, -.8028, -.1928], [-.2044, 1.3539, -.1495], [-.2905, -.8657, 2.1562]])
 
 
 def estimated_ilog(rgb: np.ndarray) -> np.ndarray:
-    """ESTIMATE of 8-bit I-Log to Rec.709. Insta360 publishes a LUT for the Ace Pro 2 but no curve."""
-    x = (1 - np.exp(-1.15 * np.maximum(0, _lin(np.clip(rgb, 0, 1)) - _lin(.09)))) ** (1 / 2.4)
-    y = (x @ LUMA)[..., None]
-    return np.clip(y + (x - y) * 1.08, 0, 1).astype(np.float32)
+    a, k, m, g, q = _CURVE
+    x = np.clip(rgb, 0, 1).astype(np.float64)
+    y = a * x + (1 - a - q) * g * (1 / (1 + np.exp(-k * (x - m))) - 1 / (1 + np.exp(k * m))) + q * x * x
+    return np.clip(np.maximum(np.maximum(y, 0) ** _POWER @ _MIX.T, 0) ** (1 / _POWER), 0, 1).astype(np.float32)
 
 
 def convert(rgb: np.ndarray, mode: str, conv: np.ndarray | None) -> np.ndarray:
@@ -157,17 +167,30 @@ def hue_chroma(c: np.ndarray):
 
 
 # ---- grade ----
+PLAIN = {"name": "LUT", "lift": [0, 0, 0], "gamma": [0, 0, 0], "gain": [1, 1, 1], "con": 1, "sat": 1, "hues": []}
+
+
+def effective_balance(g: dict) -> dict:
+    """Auto match after the amount slider and the on/off switches."""
+    b, m, f = g["balance"], g["match"] / 100, g["fix"]
+    level = float(np.prod(b["gain"])) ** (1 / 3)
+    gain = [(level if f["exposure"] else 1) * (v / level if f["cast"] else 1) for v in b["gain"]]
+    return {"lift": b["lift"] * m if f["blacks"] else 0.0, "gain": [1 + (v - 1) * m for v in gain], "gamma": b["gamma"] * m if f["exposure"] else 0.0}
+
+
 def params(g: dict) -> dict:
     """Resolve strength, sliders and match amount into the numbers the math uses."""
-    k = g["custom"] if g["look"] == "Custom" else BY_NAME[g["look"]]
-    t, b, m = g["tweaks"], g["balance"], g["match"] / 100
-    s, w, ti = t["strength"] / 100, t["warmth"] / 50 * .09, t["tint"] / 50 * .06
-    gain = [1 + (v - 1) * m for v in b["gain"]]
-    return {"b0": b["lift"] * m, "bg": [gain[0] * (1 + w + ti / 2), gain[1] * (1 - ti), gain[2] * (1 - w + ti / 2)],
-            "bm": max(-.6, b["gamma"] * m + t["exposure"] / 50 * .45),
+    k = g["custom"] if g["look"] == "Custom" else PLAIN if g["look"] == "LUT" else BY_NAME[g["look"]]
+    t, b = g["tweaks"], effective_balance(g)
+    ex, wa, tn = (t[n] + g["trim"][n] for n in TRIMS)
+    s, w, ti = t["strength"] / 100, wa / 50 * .09, tn / 50 * .06
+    gain = b["gain"]
+    return {"b0": b["lift"], "bg": [gain[0] * (1 + w + ti / 2), gain[1] * (1 - ti), gain[2] * (1 - w + ti / 2)],
+            "bm": max(-.6, b["gamma"] + ex / 50 * .45),
             "lift": [v * s for v in k["lift"]], "gamma": [v * s for v in k["gamma"]], "gain": [1 + (v - 1) * s for v in k["gain"]],
             "con": max(.5, 1 + (k["con"] - 1) * s + t["contrast"] / 50 * .35),
             "sat": max(0, (1 + (k["sat"] - 1) * s) * (1 + t["saturation"] / 50 * .6)),
+            "tone": [t[n] / 50 for n in ("highlights", "shadows", "whites", "blacks")], "s": s,
             "hues": [(H, wd, dh * s, ds * s) for H, wd, dh, ds in k["hues"]]}
 
 
@@ -175,13 +198,32 @@ def _shoulder(x):
     return np.where(x <= .88, x, .88 + .12 * (1 - np.exp(-(np.maximum(x, .88) - .88) / .12)))
 
 
-def grade_pixels(p: dict, rgb: np.ndarray) -> np.ndarray:
+def _tone(tone, c):
+    """Highlights, shadows, whites, blacks. Slopes stay positive at every setting, so tones never swap order."""
+    h, s, w, b = tone
+    if not (h or s or w or b):
+        return c
+    y = np.maximum((c @ LUMA.astype(np.float64))[..., None], 1e-4)
+    d = .6 * s * y * (1 - y) ** 3 + .6 * h * (1 - y) * y ** 3 + .07 * w * y ** 5
+    return np.maximum(0, c * (1 + d / y) + .06 * b * (1 - np.minimum(c, 1)) ** 5)
+
+
+def grade_pixels(p: dict, rgb: np.ndarray, look_lut: np.ndarray | None = None) -> np.ndarray:
     c = rgb.astype(np.float64)
-    x = np.maximum(0, c + p["b0"] * (1 - c)) * p["bg"]
-    x = _shoulder(x ** (1 / (1 + p["bm"])))
+    level = float(np.prod(p["bg"])) ** (1 / 3)
+    fix = lambda v: _shoulder((np.maximum(0, v + p["b0"] * (1 - v)) * level) ** (1 / (1 + p["bm"])))
+    c = c * (np.array(p["bg"]) / level)  # color cast first, on its own
+    y = np.maximum((c @ LUMA.astype(np.float64))[..., None], 1e-4)
+    x = .4 * fix(c) + .6 * np.minimum(c * (fix(y) / y), 1.2)  # mostly on brightness, so exposure fixes keep colors as they were
+    x = _tone(p["tone"], x)
+    if look_lut is not None:
+        x = np.clip(x, 0, 1)
+        x = np.maximum(0, x + (apply_lut(look_lut, x) - x) * p["s"])
     x = np.maximum(0, x + np.array(p["lift"]) * (1 - x)) * p["gain"]
     x = np.clip(_shoulder(x) ** (1 / (1 + np.array(p["gamma"]))), 0, 1)
-    c = np.where(x < PIVOT, PIVOT * (x / PIVOT) ** p["con"], 1 - (1 - PIVOT) * ((1 - x) / (1 - PIVOT)) ** p["con"])
+    curve = lambda v: np.where(v < PIVOT, PIVOT * (v / PIVOT) ** p["con"], 1 - (1 - PIVOT) * ((1 - v) / (1 - PIVOT)) ** p["con"])
+    y = (x @ LUMA.astype(np.float64))[..., None]
+    c = np.clip(.5 * curve(x) + .5 * (x + curve(np.clip(y, 0, 1)) - y), 0, 1)  # half on brightness alone, so contrast doesn't pump up color
     h, ch = hue_chroma(c)
     q, turn = np.full(h.shape, float(p["sat"])), np.zeros(h.shape)
     for H, wd, dh, ds in p["hues"]:
@@ -194,8 +236,12 @@ def grade_pixels(p: dict, rgb: np.ndarray) -> np.ndarray:
     m = c.mean(-1) * (1 - co)
     r, g, b = c[..., 0], c[..., 1], c[..., 2]
     c = np.stack([r * co + m + (b - g) * si, g * co + m + (r - b) * si, b * co + m + (g - r) * si], -1)
-    y = (c @ LUMA.astype(np.float64))[..., None]
-    return np.clip(y + (c - y) * q[..., None], 0, 1).astype(np.float32)
+    c = np.clip(c, 0, 1)
+    y, ch = (c @ LUMA.astype(np.float64))[..., None], np.ptp(c, axis=-1)
+    q = np.where(q > 1, 1 + (q - 1) * (1 - .75 * np.minimum(ch / .7, 1)), q)  # vivid paint and lights get less extra color
+    d = c - y
+    room = np.where(d > 1e-6, (1 - y) / np.maximum(d, 1e-6), np.where(d < -1e-6, y / np.maximum(-d, 1e-6), np.inf)).min(-1)
+    return np.clip(y + d * np.minimum(q, room)[..., None], 0, 1).astype(np.float32)  # stop at the edge, so hue never shifts
 
 
 def lattice(n: int) -> np.ndarray:
@@ -204,8 +250,8 @@ def lattice(n: int) -> np.ndarray:
     return np.stack([r, g, b], -1)
 
 
-def bake(g: dict, conv: np.ndarray | None = None, size: int = 33) -> np.ndarray:
-    return grade_pixels(params(g), convert(lattice(size), g["mode"], conv))
+def bake(g: dict, conv: np.ndarray | None = None, size: int = 33, look_lut: np.ndarray | None = None) -> np.ndarray:
+    return grade_pixels(params(g), convert(lattice(size), g["mode"], conv), look_lut)
 
 
 def banding_risk(lut: np.ndarray) -> str:

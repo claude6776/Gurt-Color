@@ -17,93 +17,97 @@
    1,
    1
   ],
-  "con": 1.1,
-  "sat": 1.06,
+  "con": 1.04,
+  "sat": 1.0,
   "hues": [],
-  "aff": {}
+  "aff": {},
+  "cat": "Natural"
  },
  {
   "name": "Golden trail",
-  "text": "Warm highlights, olive greens, rich dirt.",
+  "text": "Warm light, olive greens, dirt that still looks like dirt.",
   "lift": [
-   -0.01,
-   -0.005,
-   0.01
+   0,
+   0,
+   0.006
   ],
   "gamma": [
-   0.04,
+   0.03,
    0.01,
-   -0.04
+   -0.03
   ],
   "gain": [
-   1.06,
-   1.01,
-   0.92
+   1.035,
+   1.005,
+   0.94
   ],
-  "con": 1.15,
-  "sat": 1.08,
+  "con": 1.08,
+  "sat": 0.98,
   "hues": [
    [
     120,
     45,
-    -15,
-    -0.12
+    -14,
+    -0.15
    ]
   ],
   "aff": {
-   "golden": 4,
+   "golden": 2.6,
    "dirt": 3,
-   "bright": 1
-  }
+   "bright": 1,
+   "green": 0.8
+  },
+  "cat": "Trail"
  },
  {
   "name": "Teal and orange",
   "text": "Cool shadows against warm skin and earth.",
   "lift": [
-   -0.03,
-   0,
-   0.03
+   -0.02,
+   0.002,
+   0.022
   ],
   "gamma": [
-   0.02,
+   0.015,
    0,
-   -0.01
+   -0.008
   ],
   "gain": [
-   1.06,
+   1.035,
    1,
-   0.93
+   0.95
   ],
-  "con": 1.22,
-  "sat": 1.1,
+  "con": 1.12,
+  "sat": 0.98,
   "hues": [
    [
-    220,
+    215,
     50,
-    -20,
-    0.05
+    -18,
+    0
    ],
    [
     120,
     40,
-    10,
+    8,
     -0.3
    ]
   ],
   "aff": {
-   "sky": 2,
-   "bright": 2,
-   "dirt": 1.5,
-   "golden": 1
-  }
+   "sky": 1.1,
+   "bright": 0.8,
+   "golden": 0.6,
+   "dirt": 0.6
+  },
+  "cat": "Film"
  },
  {
   "name": "Race day",
-  "text": "Punchy and saturated, built for fast action.",
+  "text": "Punchy and vivid, built for fast action.",
   "lift": [
-   -0.015,
-   -0.015,
-   -0.015
+   -0.012,
+   -0.012,
+   -0.012
   ],
   "gamma": [
    0,
@@ -111,27 +115,28 @@
    0
   ],
   "gain": [
-   1.02,
-   1.01,
+   1.015,
+   1.005,
    1
   ],
-  "con": 1.35,
-  "sat": 1.22,
+  "con": 1.2,
+  "sat": 1.12,
   "hues": [],
   "aff": {
    "bright": 3,
    "dirt": 2.5,
    "sky": 1,
    "green": 1
-  }
+  },
+  "cat": "Trail"
  },
  {
   "name": "Film print",
   "text": "Soft lifted blacks and creamy highlights.",
   "lift": [
-   0.02,
-   0.025,
-   0.035
+   0.022,
+   0.024,
+   0.032
   ],
   "gamma": [
    0.01,
@@ -139,12 +144,12 @@
    -0.01
   ],
   "gain": [
-   1,
-   0.975,
-   0.93
+   0.99,
+   0.965,
+   0.92
   ],
-  "con": 1.2,
-  "sat": 0.92,
+  "con": 1.1,
+  "sat": 0.84,
   "hues": [
    [
     120,
@@ -158,15 +163,16 @@
    "overcast": 2,
    "indoor": 2.5,
    "green": 1
-  }
+  },
+  "cat": "Film"
  },
  {
   "name": "Alpine crisp",
   "text": "Clean cool whites and deeper blue sky.",
   "lift": [
-   -0.02,
-   -0.01,
-   0.01
+   -0.015,
+   -0.008,
+   0.008
   ],
   "gamma": [
    0,
@@ -176,88 +182,91 @@
   "gain": [
    0.98,
    1,
-   1.04
+   1.03
   ],
-  "con": 1.18,
-  "sat": 1,
+  "con": 1.12,
+  "sat": 0.98,
   "hues": [
    [
     215,
     45,
     -4,
-    0.18
+    0.12
    ]
   ],
   "aff": {
    "snow": 5,
    "sky": 1.5
-  }
+  },
+  "cat": "Natural"
  },
  {
   "name": "Moody forest",
   "text": "Darker, muted greens with weight in the shadows.",
   "lift": [
-   -0.01,
+   -0.004,
    0,
-   0.005
+   0.006
   ],
   "gamma": [
-   -0.09,
    -0.07,
-   -0.08
+   -0.055,
+   -0.065
   ],
   "gain": [
-   0.98,
-   0.96,
-   0.93
+   0.97,
+   0.955,
+   0.92
   ],
-  "con": 1.2,
-  "sat": 0.92,
+  "con": 1.1,
+  "sat": 0.82,
   "hues": [
    [
     115,
     50,
-    -18,
-    -0.35
+    -16,
+    -0.3
    ]
   ],
   "aff": {
    "green": 4,
    "overcast": 2
-  }
+  },
+  "cat": "Trail"
  },
  {
   "name": "Neon night",
   "text": "Magenta and blue energy with deep blacks.",
   "lift": [
+   -0.004,
    -0.01,
-   -0.015,
-   0.03
+   0.022
   ],
   "gamma": [
+   0.03,
    0,
-   -0.03,
-   0.03
+   0.06
   ],
   "gain": [
    1.04,
-   0.97,
-   1.08
+   0.98,
+   1.07
   ],
-  "con": 1.25,
-  "sat": 1.25,
+  "con": 1.12,
+  "sat": 1.15,
   "hues": [],
   "aff": {
    "night": 5
-  }
+  },
+  "cat": "Night"
  },
  {
   "name": "Cold steel",
   "text": "Desaturated and blue, tense.",
   "lift": [
-   -0.01,
+   -0.008,
    0,
-   0.02
+   0.016
   ],
   "gamma": [
    -0.02,
@@ -269,14 +278,15 @@
    1,
    1.03
   ],
-  "con": 1.28,
-  "sat": 0.7,
+  "con": 1.17,
+  "sat": 0.55,
   "hues": [],
   "aff": {
    "overcast": 3,
    "snow": 1,
    "night": 2
-  }
+  },
+  "cat": "Mood"
  },
  {
   "name": "Bleach bypass",
@@ -296,21 +306,22 @@
    1.01,
    0.99
   ],
-  "con": 1.45,
-  "sat": 0.5,
+  "con": 1.32,
+  "sat": 0.4,
   "hues": [],
   "aff": {
-   "overcast": 2,
-   "dirt": 2
-  }
+   "overcast": 1.4,
+   "dirt": 0.8
+  },
+  "cat": "Mood"
  },
  {
   "name": "Deep water",
   "text": "Clear cyan blues and clean whites.",
   "lift": [
-   -0.02,
-   0.005,
-   0.02
+   -0.016,
+   0.004,
+   0.016
   ],
   "gamma": [
    -0.01,
@@ -318,32 +329,33 @@
    0.01
   ],
   "gain": [
-   0.97,
+   0.975,
    1,
-   1.02
+   1.015
   ],
-  "con": 1.16,
-  "sat": 1.12,
+  "con": 1.08,
+  "sat": 1.0,
   "hues": [
    [
     215,
     50,
-    -14,
-    0.2
+    -12,
+    0.15
    ]
   ],
   "aff": {
    "sky": 3,
    "bright": 0.5
-  }
+  },
+  "cat": "Natural"
  },
  {
   "name": "Faded summer",
   "text": "Washed blacks, sunny and nostalgic.",
   "lift": [
+   0.06,
    0.055,
-   0.05,
-   0.045
+   0.05
   ],
   "gamma": [
    0.03,
@@ -351,17 +363,18 @@
    -0.01
   ],
   "gain": [
-   1.03,
-   0.99,
-   0.91
+   1.0,
+   0.965,
+   0.89
   ],
-  "con": 0.98,
-  "sat": 0.9,
+  "con": 0.94,
+  "sat": 0.78,
   "hues": [],
   "aff": {
    "bright": 2,
    "golden": 2.5
-  }
+  },
+  "cat": "Film"
  },
  {
   "name": "Warm interior",
@@ -369,86 +382,95 @@
   "lift": [
    0,
    0,
-   0.005
+   0.004
   ],
   "gamma": [
-   0.01,
+   0.008,
    0,
-   -0.01
+   -0.008
   ],
   "gain": [
-   1.01,
+   0.995,
    1,
-   0.98
+   1.0
   ],
-  "con": 1.08,
-  "sat": 0.98,
-  "hues": [],
+  "con": 1.03,
+  "sat": 0.9,
+  "hues": [
+   [
+    35,
+    30,
+    0,
+    -0.18
+   ]
+  ],
   "aff": {
    "indoor": 4,
    "night": 1
-  }
+  },
+  "cat": "Natural"
  },
  {
   "name": "Street chrome",
   "text": "Cool clean asphalt with paint and brake lights that pop.",
   "lift": [
-   -0.02,
-   -0.01,
-   0.005
+   -0.016,
+   -0.008,
+   0.004
   ],
   "gamma": [
-   -0.02,
-   -0.01,
-   0.01
+   -0.015,
+   -0.008,
+   0.008
   ],
   "gain": [
-   1,
+   0.995,
    1,
    1.02
   ],
-  "con": 1.32,
-  "sat": 1.02,
+  "con": 1.2,
+  "sat": 0.9,
   "hues": [
    [
     5,
-    40,
+    35,
     0,
-    0.22
+    0.3
    ],
    [
     120,
     45,
     0,
-    -0.4
+    -0.35
    ]
   ],
   "aff": {
    "road": 4,
    "overcast": 1.5,
    "bright": 0.5
-  }
+  },
+  "cat": "Street"
  },
  {
   "name": "Night ride",
   "text": "Teal shadows, warm street lights, deep road.",
   "lift": [
-   -0.02,
-   0.002,
+   -0.012,
+   0.004,
    0.018
   ],
   "gamma": [
-   -0.02,
-   0,
-   0.01
+   0.05,
+   0.05,
+   0.06
   ],
   "gain": [
-   1.07,
+   1.05,
    1,
-   0.92
+   0.93
   ],
-  "con": 1.24,
-  "sat": 1.08,
+  "con": 1.08,
+  "sat": 1.0,
   "hues": [
    [
     215,
@@ -460,7 +482,8 @@
   "aff": {
    "night": 4.5,
    "road": 0.5
-  }
+  },
+  "cat": "Night"
  },
  {
   "name": "Black and white",
@@ -480,12 +503,13 @@
    1,
    1
   ],
-  "con": 1.35,
+  "con": 1.2,
   "sat": 0,
   "hues": [],
   "aff": {
    "night": 1.5,
    "overcast": 1.5
-  }
+  },
+  "cat": "Mood"
  }
 ]

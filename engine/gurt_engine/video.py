@@ -89,66 +89,75 @@ def grab(info, t: float, width: int = 1280) -> np.ndarray:
     return np.frombuffer(r.stdout[:need], np.uint8).reshape(h, w, 3)
 
 
-def grab_many(info, n: int = 8) -> list[tuple[float, np.ndarray]]:
+def grab_many(info, n: int = 8, width: int = 640) -> list[tuple[float, np.ndarray]]:
     if not info["seconds"]:
-        return [(0.0, grab(info, 0))]
+        return [(0.0, grab(info, 0, width))]
     n = max(1, min(n, int(info["seconds"] * 2) or 1))
     last = None
 
     def one(t):
         nonlocal last
         try:
-            return t, grab(info, t)
+            return t, grab(info, t, width)
         except GradeError as e:
             last = e  # a damaged stretch shouldn't block the rest
     with ThreadPoolExecutor(4) as pool:
         out = [x for x in pool.map(one, [info["seconds"] * (i + .5) / n for i in range(n)]) if x]
     if not out:
         try:
-            return [(0.0, grab(info, 0))]
+            return [(0.0, grab(info, 0, width))]
         except GradeError:
             raise last
     return out
 
 
-# ---- export ----
-H265 = [("hevc_amf", "AMD", ["-quality", "quality", "-rc", "cqp", "-qp_i", "18", "-qp_p", "20"]), ("hevc_nvenc", "NVIDIA", ["-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0"]),
-        ("hevc_qsv", "Intel", ["-global_quality", "19"]), ("libx265", "CPU", ["-preset", "medium", "-crf", "18", "-x265-params", "log-level=error"])]
-H264 = [("h264_amf", "AMD", ["-quality", "quality", "-rc", "cqp", "-qp_i", "17", "-qp_p", "19"]), ("h264_nvenc", "NVIDIA", ["-preset", "p5", "-rc", "vbr", "-cq", "18", "-b:v", "0"]),
-        ("h264_qsv", "Intel", ["-global_quality", "18"]), ("libx264", "CPU", ["-preset", "medium", "-crf", "17"])]
-_works: dict[str, bool] = {}
+# ---- encoders ----
+HARDWARE = {"h265": [("hevc_amf", "AMD"), ("hevc_nvenc", "NVIDIA"), ("hevc_qsv", "Intel")], "h264": [("h264_amf", "AMD"), ("h264_nvenc", "NVIDIA"), ("h264_qsv", "Intel")]}
+SOFTWARE = {"h265": "libx265", "h264": "libx264"}
+QUALITY = {"small": .55, "balanced": 1.0, "best": 2.0}  # times the balanced bitrate
+_works: dict[tuple, bool] = {}
 
 
-def encoder_works(name: str) -> bool:
+def pixel_format(name: str, depth: int) -> str:
+    return "yuv420p" if depth == 8 else "yuv420p10le" if name.startswith("lib") else "p010le"
+
+
+def encoder_works(name: str, depth: int = 8) -> bool:
     """Actually encode a few frames: being listed doesn't mean the GPU or driver supports it."""
-    if name not in _works:
+    if (name, depth) not in _works:
         try:
-            _works[name] = _run(["-v", "error", "-f", "lavfi", "-i", "color=gray:s=640x360:r=30:d=0.3", "-pix_fmt", "yuv420p", "-c:v", name, "-f", "null", "-"], 25).returncode == 0
+            _works[name, depth] = _run(["-v", "error", "-f", "lavfi", "-i", "color=gray:s=640x360:r=30:d=0.3", "-pix_fmt", pixel_format(name, depth), "-c:v", name, "-f", "null", "-"], 25).returncode == 0
         except GradeError:
-            _works[name] = False
-    return _works[name]
+            _works[name, depth] = False
+    return _works[name, depth]
 
 
-def pick_encoder(fmt: str):
-    for name, label, args in {"h265": H265, "h264": H264}[fmt]:
-        if label == "CPU" or encoder_works(name):
-            return name, label, args
+def pick_encoder(fmt: str, depth: int = 8) -> tuple[str, str]:
+    return next(((n, who) for n, who in HARDWARE[fmt] if encoder_works(n, depth)), (SOFTWARE[fmt], "CPU"))
 
 
-def small_args(name: str, fmt: str, w: int, h: int, fps: float) -> list[str]:
-    """Bitrate-limited settings: about 65 Mbps for 4K30 H.264 and 40 for H.265, scaled by size and frame rate."""
-    bits = int(w * h * min(max(fps or 30, 24), 120) * (.26 if fmt == "h264" else .16))
+def target_bits(fmt: str, w: int, h: int, fps: float, quality: str, mbps: float = 0) -> int:
+    """Balanced is about 118 Mbps for 4K30 H.264 and 73 for H.265. Small is about 65 and 40."""
+    if quality == "custom":
+        return int(min(max(mbps, 2), 400) * 1e6)
+    return int(w * h * min(max(fps or 30, 24), 120) * (.475 if fmt == "h264" else .292) * QUALITY[quality])
+
+
+def encoder_args(name: str, bits: int, quality: str) -> list[str]:
     rate = ["-maxrate", str(bits * 5 // 4), "-bufsize", str(bits * 2)]
     if name.endswith("_amf"):
         return ["-quality", "quality", "-rc", "vbr_peak", "-b:v", str(bits), *rate]
     if name.endswith("_nvenc"):
-        return ["-preset", "p5", "-rc", "vbr", "-cq", "23", "-b:v", str(bits), *rate]
+        return ["-preset", "p5", "-rc", "vbr", "-cq", {"small": "23", "best": "16"}.get(quality, "19"), "-b:v", str(bits), *rate]
     if name.endswith("_qsv"):
         return ["-b:v", str(bits), *rate]
     extra = ["-x265-params", "log-level=error"] if name == "libx265" else []
-    return ["-preset", "medium", "-crf", "20", "-maxrate", str(bits), "-bufsize", str(bits * 2), *extra]
+    if quality == "custom":
+        return ["-preset", "medium", "-b:v", str(bits), *rate, *extra]
+    return ["-preset", "medium", "-crf", {"small": "20", "best": "14"}.get(quality, "17"), "-maxrate", str(bits), "-bufsize", str(bits * 2), *extra]
 
 
+# ---- export ----
 def free_name(folder: Path, stem: str, ext: str) -> Path:
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .")[:120] or "clip"
     p, n = folder / f"{stem}{ext}", 2
@@ -161,7 +170,7 @@ class Cancelled(Exception):
     pass
 
 
-def export(info, lut, out_dir, *, fmt="h265", height=0, small=False, suffix="graded", progress=lambda f: None, cancel: threading.Event | None = None) -> dict:
+def export(info, lut, out_dir, *, fmt="h265", height=0, quality="balanced", mbps=0, depth=8, suffix="graded", progress=lambda f: None, cancel: threading.Event | None = None) -> dict:
     """Stream decode -> LUT -> encode. The source is never touched and nothing is overwritten.
 
     lut=None only changes the format: colors stay as recorded, so I-Log is still I-Log.
@@ -178,34 +187,37 @@ def export(info, lut, out_dir, *, fmt="h265", height=0, small=False, suffix="gra
     if height and height < min(w, h):  # "1080p" means the short side, so vertical clips work too
         w, h = (round(w * height / h), height) if w >= h else (height, round(h * height / w))
     w, h = (w, h) if still else (w // 2 * 2, h // 2 * 2)
-    tail = "format=rgb24" if still else f"scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd,format={'yuv422p10le' if fmt == 'prores' else 'yuv420p'},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
-    attempts = []
+    depth = 10 if depth == 10 and fmt == "h265" else 8
+
+    def tail(pix):  # error diffusion hides the rounding to 8 bits that would otherwise band in skies
+        return "format=rgb24" if still else f"scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd:sws_dither=ed,format={pix},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+    attempts = []  # (decode options, encode options, who does it, pixel format)
     if still:
-        attempts.append(([], ["-frames:v", "1", "-update", "1"], "CPU"))
+        attempts.append(([], ["-frames:v", "1", "-update", "1"], "CPU", "rgb24"))
     elif fmt == "prores":
-        attempts.append((["-hwaccel", "auto"], ["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0"], "CPU"))
+        attempts.append((["-hwaccel", "auto"], ["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0"], "CPU", "yuv422p10le"))
     else:
-        name, label, args = pick_encoder(fmt)
-        if small:
-            args = small_args(name, fmt, w, h, info["fps"])
+        name, label = pick_encoder(fmt, depth)
+        bits = target_bits(fmt, w, h, info["fps"], quality, mbps)
         tag = ["-tag:v", "hvc1"] if fmt == "h265" else []
-        attempts.append((["-hwaccel", "auto"], ["-c:v", name, *args, *tag], label))
-        cpu = {"h265": H265, "h264": H264}[fmt][-1]
+        attempts.append((["-hwaccel", "auto"], ["-c:v", name, *encoder_args(name, bits, quality), *tag], label, pixel_format(name, depth)))
         if label != "CPU":
-            attempts.append(([], ["-c:v", cpu[0], *(small_args(cpu[0], fmt, w, h, info["fps"]) if small else cpu[2]), *tag], "CPU"))
+            cpu = SOFTWARE[fmt]
+            attempts.append(([], ["-c:v", cpu, *encoder_args(cpu, bits, quality), *tag], "CPU", pixel_format(cpu, depth)))
     if len(attempts) == 1 and not still:
-        attempts.append(([], attempts[0][1], attempts[0][2]))  # same again without GPU decoding
+        attempts.append(([], *attempts[0][1:]))  # same again without GPU decoding
     audio = [] if still else ["-map", "0:a?", "-c:a", "copy" if info["audio"] in ("aac", "mp3", "ac3", "alac") else "aac", *([] if info["audio"] in ("aac", "mp3", "ac3", "alac") else ["-b:a", "320k"])]
     problem = ""
     with tempfile.TemporaryDirectory(prefix="gurt_", ignore_cleanup_errors=True) as tmp:
         if lut is not None:
             write_cube(Path(tmp) / "g.cube", lut, "Gurt Color")  # relative name: Windows paths break FFmpeg filter syntax
         # float + tetrahedral is FFmpeg's vectorized LUT path, over twice as fast as trilinear and within a level of it
-        vf = f"scale={w}:{h}:flags={'lanczos' if (w, h) != (info['width'], info['height']) else 'bilinear'}+accurate_rnd+full_chroma_int{_matrix_in(info)},format=gbrpf32le,lut3d=file=g.cube:interp=tetrahedral,{tail}"
+        grade_vf = f"scale={w}:{h}:flags={'lanczos' if (w, h) != (info['width'], info['height']) else 'bilinear'}+accurate_rnd+full_chroma_int{_matrix_in(info)},format=gbrpf32le,lut3d=file=g.cube:interp=tetrahedral,"
         if lut is None:  # no trip through RGB
-            vf = f"scale={w}:{h}:flags=lanczos+accurate_rnd{_matrix_in(info)}:out_color_matrix=bt709:out_range=tv,{tail.split(',', 1)[1]}"
+            grade_vf = f"scale={w}:{h}:flags=lanczos+accurate_rnd{_matrix_in(info)}:out_color_matrix=bt709:out_range=tv,"
         try:
-            for hw, enc, label in attempts:
+            for n, (hw, enc, label, pix) in enumerate(attempts):
+                vf = grade_vf + (tail(pix) if lut is not None else tail(pix).split(",", 1)[1])
                 err = open(Path(tmp) / "err.txt", "w+b")
                 p = subprocess.Popen([find_ffmpeg(), "-hide_banner", "-nostdin", "-v", "error", "-y", *hw, "-i", os.path.abspath(info["path"]), "-map", "0:v:0", *audio, "-map_metadata", "0", "-vf", vf, *enc,
                                       *(["-movflags", "+faststart"] if not still else []), "-progress", "pipe:1", os.path.abspath(part)], stdout=subprocess.PIPE, stderr=err, cwd=tmp, **NOWIN)
@@ -222,9 +234,11 @@ def export(info, lut, out_dir, *, fmt="h265", height=0, small=False, suffix="gra
                 if cancel.is_set():
                     raise Cancelled()
                 if code == 0 and part.exists() and part.stat().st_size > 0:
+                    check_output(part, info, w, h)
                     os.replace(part, out)
                     progress(1.0)
-                    return {"path": str(out), "encoder": label}
+                    first = attempts[0][2]
+                    return {"path": str(out), "encoder": label, "bytes": out.stat().st_size, "note": f"The {first} encoder failed, so the CPU did this one." if first != label else ""}
                 if "No space left" in problem[0]:
                     raise GradeError("The drive is full.")
         finally:
@@ -235,6 +249,51 @@ def export(info, lut, out_dir, *, fmt="h265", height=0, small=False, suffix="gra
                 except PermissionError:
                     cancel.wait(.1)
     raise GradeError(f"Couldn't export {info['name']}. {problem[0]}".strip())
+
+
+def check_output(path, src, w, h):
+    """Open the finished file and make sure it is whole before calling it done."""
+    o = probe(path)
+    bad = "the picture size is wrong" if (o["width"], o["height"]) != (w, h) else ""
+    if not src["image"]:
+        if abs(o["seconds"] - src["seconds"]) > max(.5, src["seconds"] * .02):
+            bad = f"it's {o['seconds']:.1f} seconds long instead of {src['seconds']:.1f}"
+        elif src["audio"] and not o["audio"]:
+            bad = "the sound is missing"
+        else:
+            grab(o, max(0, o["seconds"] - .4), 320)
+    if bad:
+        raise GradeError(f"The export didn't pass its check: {bad}. Nothing was saved.")
+
+
+def make_proxy(info, dest: Path, height: int, progress=lambda f: None, cancel: threading.Event | None = None):
+    """A small, ungraded, quick-to-seek copy for smooth playback. Exports never read it."""
+    cancel = cancel or threading.Event()
+    w, h = info["width"], info["height"]
+    k = min(1, height / min(w, h))
+    w, h = round(w * k / 2) * 2, round(h * k / 2) * 2
+    part = dest.with_name(dest.stem + ".part.mp4")
+    vf = f"scale={w}:{h}:flags=area+accurate_rnd{_matrix_in(info)}:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+    try:
+        for hw in (["-hwaccel", "auto"], []):
+            p = subprocess.Popen([find_ffmpeg(), "-hide_banner", "-nostdin", "-v", "quiet", "-y", *hw, "-i", info["path"], "-map", "0:v:0", "-map", "0:a:0?", "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-g", "15", "-bf", "0",
+                                  "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-progress", "pipe:1", str(part)], stdout=subprocess.PIPE, **NOWIN)
+            threading.Thread(target=_kill_on, args=(cancel, p), daemon=True).start()
+            for line in p.stdout:
+                m = re.match(rb"out_time_us=(\d+)", line)
+                if m and info["seconds"]:
+                    progress(min(.99, int(m[1]) / 1e6 / info["seconds"]))
+            if p.wait() == 0:
+                os.replace(part, dest)
+                return
+            if cancel.is_set():
+                raise Cancelled()
+        raise GradeError(f"Couldn't make a playback copy of {info['name']}.")
+    finally:
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _kill_on(cancel, p):

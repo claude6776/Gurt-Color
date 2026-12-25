@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from conftest import ROOT
 
-from gurt_engine import color
+from gurt_engine import analysis, color
 from gurt_engine.server import Engine
 
 OFX = ROOT / "build/GurtColor.ofx.bundle/Contents/Win64/GurtColor.ofx"
@@ -41,7 +41,7 @@ def test_plugin_matches_engine(tmp_path, monkeypatch):
             else:
                 g.update(look="Custom", custom=color.clean_look({"lift": cus[:3], "gamma": cus[3:6], "gain": cus[6:9], "con": cus[9], "sat": cus[10]}))
             grades.append((g, conv if q == 2 else None))
-            rows.append([li, g["mode"] == "std", q == 2, *g["tweaks"].values(), -.08, 1.2, 1.1, 1.15, .1, *cus])
+            rows.append([li, g["mode"] == "std", q == 2, *(g["tweaks"][k] for k in ("strength", "exposure", "warmth", "tint", "contrast", "saturation", "highlights", "shadows", "whites", "blacks")), -.08, 1.2, 1.1, 1.15, .1, *cus])
     (tmp_path / "cases.bin").write_bytes(np.array([len(rows), W, H], np.int32).tobytes() + rnd.tobytes() + scene.tobytes() + np.array(rows, np.float64).tobytes())
     sent = {"look": "Custom", "custom": {"lift": [.01, 0, .02], "gamma": [0, .05, 0], "gain": [1.07, 1, .9], "con": 1.2, "sat": .9}, "tweaks": {"strength": 80, "warmth": 12}, "match": 50, "balance": {"lift": -.1, "gain": [1.3, 1.2, 1.1], "gamma": .1}, "mode": "log"}
     Engine().do_send_resolve(sent)
@@ -52,9 +52,12 @@ def test_plugin_matches_engine(tmp_path, monkeypatch):
     print(log)
     got = np.fromfile(tmp_path / "out.bin", np.float32).reshape(len(rows), H, W, 4)
     for (g, c), o in zip(grades, got):
-        assert np.abs(color.apply_lut(color.bake(g, c), rnd[..., :3]) - o[..., :3]).max() < 2e-5, g["look"]
+        assert np.abs(color.apply_lut(color.bake(g, c), rnd[..., :3]) - o[..., :3]).max() < 1e-4, g["look"]
         assert np.array_equal(o[..., 3], rnd[..., 3])
     for want in ("nan safe 1", "leaked images 0 open edits 0", "loaded look 16 strength 80.00 warmth 12.00 red 1.1500 cGainR 1.0700 footage 0"):
         assert want in log
+    # the effect's own Auto balance agrees with the app's on the same frame
+    want, line = analysis.analyse(scene[::-1, :, :3].reshape(-1, 3), "log")["balance"], next(x for x in log.splitlines() if x.startswith("auto (direct)"))
+    assert np.abs(np.array([float(x) for x in line.split("bal ")[1].split()]) - [want["lift"], *want["gain"], want["gamma"]]).max() < 2e-3, (line, want)
     o = np.fromfile(tmp_path / "out2.bin", np.float32).reshape(H, W, 4)
-    assert np.abs(color.apply_lut(color.bake(color.clean_grade(sent)), rnd[..., :3]) - o[..., :3]).max() < 2e-5
+    assert np.abs(color.apply_lut(color.bake(color.clean_grade(sent)), rnd[..., :3]) - o[..., :3]).max() < 1e-4

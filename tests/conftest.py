@@ -20,7 +20,7 @@ def engine(tmp_path, monkeypatch):
 
 @pytest.fixture(scope="session")
 def clips():
-    return sorted((ROOT / "data").glob("*_ilog_sample.mp4"))
+    return sorted((ROOT / "data").glob("ride*.mp4"))
 
 
 def make(path, *args):

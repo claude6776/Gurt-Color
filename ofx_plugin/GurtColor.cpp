@@ -55,20 +55,24 @@ inline void sample(const Cube &l, float r, float g, float b, float *o) {
     o[c] = e * (1 - w) + f * w;
   }
 }
-// Insta360 publishes no 8-bit I-Log curve, so this one is an estimate
-float lin(float y) { return .18f * std::exp2((y - .42f) * 9.5f); }
-float dec(float y) { return std::pow(1 - std::exp(-1.15f * std::max(0.f, lin(y) - lin(.09f))), 1 / 2.4f); }
+// Fitted to how Insta360's Ace Pro 2 LUT behaves; an estimate, used only when no LUT is given (see color.py)
+void estimate(const float *in, float *o) {
+  const float a = .3696f, k = 7.3517f, m = .5583f, g = 1.0207f, q = -.0115f, w = 1.0448f;
+  static const float M[3][3] = {{1.9956f, -.8028f, -.1928f}, {-.2044f, 1.3539f, -.1495f}, {-.2905f, -.8657f, 2.1562f}};
+  float l[3]; const float base = 1 / (1 + std::exp(k * m));
+  for (int i = 0; i < 3; i++) { float x = px(in[i]), y = a * x + (1 - a - q) * g * (1 / (1 + std::exp(-k * (x - m))) - base) + q * x * x; l[i] = std::pow(std::max(y, 0.f), w); }
+  for (int i = 0; i < 3; i++) o[i] = px(std::pow(std::max(0.f, M[i][0] * l[0] + M[i][1] * l[1] + M[i][2] * l[2]), 1 / w));
+}
 
 struct Set { // everything the grade depends on
   int look = 0, normal = 0; // look == NL means the custom values below
-  double tw[6] = {100, 0, 0, 0, 0, 0}, bal[5] = {0, 1, 1, 1, 0}, cus[11] = {0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1}; // cus: lift, gamma, gain, contrast, saturation
+  double tw[10] = {100, 0, 0, 0, 0, 0, 0, 0, 0, 0}, bal[5] = {0, 1, 1, 1, 0}, cus[11] = {0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1}; // cus: lift, gamma, gain, contrast, saturation
   bool operator==(const Set &o) const { return look == o.look && normal == o.normal && !memcmp(tw, o.tw, sizeof tw) && !memcmp(bal, o.bal, sizeof bal) && !memcmp(cus, o.cus, sizeof cus); }
 };
 void convert(bool normal, const Cube *conv, const float *in, float *o) {
   if (normal) { for (int i = 0; i < 3; i++) o[i] = px(in[i]); return; }
   if (conv) { sample(*conv, in[0], in[1], in[2], o); return; }
-  float a[3]; for (int i = 0; i < 3; i++) a[i] = dec(px(in[i]));
-  float y = lum(a); for (int i = 0; i < 3; i++) o[i] = cl(mix(y, a[i], 1.08f));
+  estimate(in, o);
 }
 void hue(const float *c, float &h, float &d) {
   float M = std::max({c[0], c[1], c[2]}), m = std::min({c[0], c[1], c[2]}); d = M - m; h = 0;
@@ -77,33 +81,50 @@ void hue(const float *c, float &h, float &d) {
   h = std::fmod(h * 60 + 360, 360.f);
 }
 inline float sh(float x) { return x <= .88f ? x : .88f + .12f * (1 - std::exp(-(x - .88f) / .12f)); }
-struct Pr { float b0, bg[3], bm, lift[3], gamma[3], gain[3], con, sat, h[3][4]; int nh; };
+struct Pr { float b0, bg[3], bm, tone[4], lift[3], gamma[3], gain[3], con, sat, h[3][4]; int nh; };
 Pr params(const Set &s) {
   Look custom{}; if (s.look == NL) { custom.con = s.cus[9]; custom.sat = s.cus[10]; for (int i = 0; i < 3; i++) { custom.lift[i] = s.cus[i]; custom.gamma[i] = s.cus[3 + i]; custom.gain[i] = s.cus[6 + i]; } }
   const Look &k = s.look == NL ? custom : LOOKS[s.look]; Pr p{}; const float S = s.tw[0] / 100, w = s.tw[2] / 50 * .09, t = s.tw[3] / 50 * .06;
   p.b0 = s.bal[0]; p.bg[0] = s.bal[1] * (1 + w + t / 2); p.bg[1] = s.bal[2] * (1 - t); p.bg[2] = s.bal[3] * (1 - w + t / 2);
   p.bm = std::max(-.6, s.bal[4] + s.tw[1] / 50 * .45);
   for (int i = 0; i < 3; i++) { p.lift[i] = k.lift[i] * S; p.gamma[i] = k.gamma[i] * S; p.gain[i] = mix(1, k.gain[i], S); }
+  for (int i = 0; i < 4; i++) p.tone[i] = s.tw[6 + i] / 50;
   p.con = std::max(.5, mix(1, k.con, S) + s.tw[4] / 50 * .35); p.sat = std::max(0., mix(1, k.sat, S) * (1 + s.tw[5] / 50 * .6)); p.nh = k.nh;
   for (int i = 0; i < k.nh; i++) { p.h[i][0] = k.hues[i][0]; p.h[i][1] = k.hues[i][1]; p.h[i][2] = k.hues[i][2] * S; p.h[i][3] = k.hues[i][3] * S; }
   return p;
 }
-void grade(const Pr &p, float *c) { // c: converted pixel in, graded out
+void grade(const Pr &p, float *c) { // c: converted pixel in, graded out. Same steps as grade_pixels in color.py
   const float piv = .435f;
-  for (int i = 0; i < 3; i++) {
-    float x = std::max(0.f, c[i] + p.b0 * (1 - c[i])) * p.bg[i]; x = sh(std::pow(x, 1 / (1 + p.bm)));
-    x = std::max(0.f, x + p.lift[i] * (1 - x)) * p.gain[i]; x = cl(std::pow(sh(x), 1 / (1 + p.gamma[i])));
-    c[i] = x < piv ? piv * std::pow(x / piv, p.con) : 1 - (1 - piv) * std::pow((1 - x) / (1 - piv), p.con);
+  auto con = [&](float x) { return x < piv ? piv * std::pow(x / piv, p.con) : 1 - (1 - piv) * std::pow((1 - x) / (1 - piv), p.con); };
+  // color cast, then exposure and black level mostly on brightness so colors stay put
+  const float level = std::cbrt(p.bg[0] * p.bg[1] * p.bg[2]);
+  auto fix = [&](float v) { return sh(std::pow(std::max(0.f, v + p.b0 * (1 - v)) * level, 1 / (1 + p.bm))); };
+  for (int i = 0; i < 3; i++) c[i] *= p.bg[i] / level;
+  float y = std::max(lum(c), 1e-4f); const float k = fix(y) / y;
+  for (int i = 0; i < 3; i++) c[i] = .4f * fix(c[i]) + .6f * std::min(c[i] * k, 1.2f);
+  // highlights, shadows, whites, blacks
+  const float h = p.tone[0], s = p.tone[1], w = p.tone[2], b = p.tone[3];
+  if (h != 0 || s != 0 || w != 0 || b != 0) {
+    y = std::max(lum(c), 1e-4f); const float u = 1 - y, d = .6f * s * y * u * u * u + .6f * h * u * y * y * y + .07f * w * y * y * y * y * y;
+    for (int i = 0; i < 3; i++) { float n = 1 - std::min(c[i], 1.f); c[i] = std::max(0.f, c[i] * (1 + d / y) + .06f * b * n * n * n * n * n); }
   }
-  float y = lum(c), q = p.sat, dh = 0, h, ch; hue(c, h, ch);
+  // look wheels
+  for (int i = 0; i < 3; i++) { float x = std::max(0.f, c[i] + p.lift[i] * (1 - c[i])) * p.gain[i]; c[i] = cl(std::pow(sh(x), 1 / (1 + p.gamma[i]))); }
+  y = lum(c); const float add = con(cl(y)) - y;
+  for (int i = 0; i < 3; i++) c[i] = cl(.5f * con(c[i]) + .5f * (c[i] + add));
+  // hue shifts and saturation
+  float q = p.sat, dh = 0, hh, ch; hue(c, hh, ch);
   for (int i = 0; i < p.nh; i++) {
-    float e = std::fabs(std::fmod(h - p.h[i][0] + 540, 360.f) - 180);
+    float e = std::fabs(std::fmod(hh - p.h[i][0] + 540, 360.f) - 180);
     if (e < p.h[i][1]) { float f = (.5f + .5f * std::cos((float)M_PI * e / p.h[i][1])) * cl(ch * 5); dh += p.h[i][2] * f; q *= 1 + p.h[i][3] * f; }
   }
   if (dh != 0) {
     float a = dh * (float)M_PI / 180, co = std::cos(a), si = std::sin(a) / std::sqrt(3.f), R = c[0], G = c[1], B = c[2], m = (R + G + B) / 3 * (1 - co);
-    c[0] = R * co + m + (B - G) * si; c[1] = G * co + m + (R - B) * si; c[2] = B * co + m + (G - R) * si; y = lum(c);
+    c[0] = cl(R * co + m + (B - G) * si); c[1] = cl(G * co + m + (R - B) * si); c[2] = cl(B * co + m + (G - R) * si);
   }
+  y = lum(c); ch = std::max({c[0], c[1], c[2]}) - std::min({c[0], c[1], c[2]});
+  if (q > 1) q = 1 + (q - 1) * (1 - .75f * std::min(ch / .7f, 1.f)); // vivid paint and lights get less extra color
+  for (int i = 0; i < 3; i++) { float d = c[i] - y; if (d > 1e-6f) q = std::min(q, (1 - y) / d); else if (d < -1e-6f) q = std::min(q, y / -d); } // stop at the edge, so hue never shifts
   for (int i = 0; i < 3; i++) c[i] = px(y + (c[i] - y) * q);
 }
 
@@ -183,7 +204,8 @@ using Samp = std::vector<V3>;
 Samp take(const Img &m) {
   Samp o; long long w = m.b.x2 - m.b.x1, h = m.b.y2 - m.b.y1, n = w * h; if (n <= 0) return o;
   long long st = std::max(1LL, n / 12000); if (st > 1 && w % st == 0) st++; o.reserve(n / st + 1);
-  for (long long i = 0; i < n; i += st) { float *p = m.at(m.b.x1 + int(i % w), m.b.y1 + int(i / w)); o.push_back({px(p[0]), px(p[1]), px(p[2])}); }
+  for (long long i = 0; i < n; i += st) { float *p = m.at(m.b.x1 + int(i % w), m.b.y2 - 1 - int(i / w)); // OpenFX rows run bottom to top; read from the top like the app does
+    o.push_back({px(p[0]), px(p[1]), px(p[2])}); }
   return o;
 }
 struct Inst { std::mutex m; Samp last; };
@@ -191,38 +213,49 @@ std::mutex gLastM; Samp gLast; // newest frame rendered by any instance, a last 
 Inst *inst(OfxImageEffectHandle e) { OfxPropertySetHandle p; void *v = nullptr; if (gE->getPropertySet(e, &p) == kOfxStatOK) gP->propGetPointer(p, kOfxPropInstanceData, 0, &v); return (Inst *)v; }
 
 // ---- parameters ----
-const char *TW[6] = {"strength", "exposure", "warmth", "tint", "contrast", "saturation"}, *BA[5] = {"balBlack", "balRed", "balGreen", "balBlue", "balGamma"},
+const char *TW[10] = {"strength", "exposure", "warmth", "tint", "contrast", "saturation", "highlights", "shadows", "whites", "blacks"}, *BA[5] = {"balBlack", "balRed", "balGreen", "balBlue", "balGamma"},
            *CU[11] = {"cLiftR", "cLiftG", "cLiftB", "cGammaR", "cGammaG", "cGammaB", "cGainR", "cGainG", "cGainB", "cCon", "cSat"};
 OfxParamHandle par(OfxImageEffectHandle e, const char *n) { OfxParamSetHandle s; OfxParamHandle h = nullptr; if (gE->getParamSet(e, &s) == kOfxStatOK) gA->paramGetHandle(s, n, &h, nullptr); return h; }
 Set read(OfxImageEffectHandle e, OfxTime t, CubeP &conv) {
   Set s; auto I = [&](const char *n, int &v) { if (auto h = par(e, n)) gA->paramGetValueAtTime(h, t, &v); }; auto D = [&](const char *n, double &v) { if (auto h = par(e, n)) gA->paramGetValueAtTime(h, t, &v); };
-  I("look", s.look); I("footage", s.normal); for (int i = 0; i < 6; i++) D(TW[i], s.tw[i]); for (int i = 0; i < 5; i++) D(BA[i], s.bal[i]);
+  I("look", s.look); I("footage", s.normal); for (int i = 0; i < 10; i++) D(TW[i], s.tw[i]); for (int i = 0; i < 5; i++) D(BA[i], s.bal[i]);
   for (int i = 0; i < 11; i++) D(CU[i], s.cus[i]); s.look = std::min(std::max(s.look, 0), NL); s.normal = s.normal == 1;
   if (!s.normal) if (auto h = par(e, "convLut")) { char *p = nullptr; gA->paramGetValueAtTime(h, t, &p); conv = conversion(p && *p ? p : appFile("conversion.cube")); }
   return s;
 }
 struct Read { double bal[5]; int rank[32]; };
 float pct(const std::vector<float> &a, float p) { return a[std::min(a.size() - 1, (size_t)(p * a.size()))]; }
-Read analyse(const Samp &in, const Set &s, const Cube *conv) {
-  std::vector<V3> P(in.size()); std::vector<float> Y(in.size()); for (size_t i = 0; i < in.size(); i++) { convert(s.normal, conv, in[i].data(), P[i].data()); Y[i] = lum(P[i].data()); }
+inline float soft(float x, float dead) { return std::fabs(x) <= dead ? 0 : x - (x > 0 ? dead : -dead); }
+Read analyse(const Samp &in, const Set &s, const Cube *conv) { // mirrors analysis.py for a single frame
+  std::vector<V3> P(in.size()); std::vector<float> Y(in.size()), raw(in.size()); for (size_t i = 0; i < in.size(); i++) { convert(s.normal, conv, in[i].data(), P[i].data()); raw[i] = Y[i] = lum(P[i].data()); }
   std::sort(Y.begin(), Y.end()); const float lo = pct(Y, .01f), md = pct(Y, .5f), hi = pct(Y, .99f), rg = pct(Y, .95f) - pct(Y, .05f), N = P.size();
-  float sky = 0, green = 0, dirt = 0, white = 0, road = 0, warm = 0, gold = 0, n = 0; double sum[3] = {0, 0, 0};
-  for (auto &c : P) {
-    float y = lum(c.data()), h, d; hue(c.data(), h, d); float q = d / std::max({c[0], c[1], c[2], .01f});
-    if (q > .14f && y > .08f) { if (h > 180 && h < 255) sky++; else if (h > 65 && h < 170) green++; else if (h > 8 && h <= 48) { dirt++; if (y > .55f) gold++; } if (h < 60 || h > 330) warm++; }
-    if (q < .16f && y > .62f) white++; if (q < .13f && y > .14f && y < .6f) road++;
-    if (q < .22f && y > .15f && y < .9f) { n++; for (int i = 0; i < 3; i++) sum[i] += c[i]; }
+  float sky = 0, green = 0, dirt = 0, white = 0, road = 0, warm = 0, gold = 0, lit = 0, top = 0, pale = 0; std::vector<float> greys[3]; double p4[3] = {0, 0, 0};
+  for (size_t j = 0; j < P.size(); j++) {
+    const auto &c = P[j]; float y = raw[j], h, d, row = j / N; hue(c.data(), h, d); float q = d / std::max({c[0], c[1], c[2], .01f}); const bool up = row < .55f, down = row > .45f, col = q > .14f && y > .08f;
+    if (up && h > 180 && h < 255 && q > .3f && y > .25f) sky++; if (col && h > 65 && h < 170) green++; if (col && h > 8 && h <= 48) { dirt++; if (y > .55f) gold++; } if (col && (h < 60 || h > 330)) warm++;
+    if (q < .16f && y > .62f) white++; if (down && q < .13f && y > .14f && y < .6f) road++; if (y > .5f) lit++; if (up && y > .72f) top++; if (q < .2f) pale++;
+    if (q < .22f && y > .12f && y < .92f) for (int i = 0; i < 3; i++) greys[i].push_back(c[i]);
+    for (int i = 0; i < 3; i++) { double v = std::max(c[i], 1e-4f); p4[i] += v * v * v * v; }
   }
-  for (float *v : {&sky, &green, &dirt, &white, &road, &warm, &gold}) *v /= N;
-  const bool nt = md < .23f && lo < .12f; // tag order matches gen.js
-  float t[10] = {nt ? 1.f : 0, !nt && gold > .12f ? gold * 3 : 0, !nt && white > .3f ? white * 1.6f : 0, green > .14f ? green * 2 : 0, !nt && sky > .14f ? sky * 1.8f : 0, !nt && dirt > .16f ? dirt * 1.6f : 0, !nt && rg < .42f ? .7f : 0, !nt && warm > .5f && sky < .04f && green < .05f && md < .5f ? .7f : 0, !nt && md > .42f && rg > .4f ? .6f : 0, road > .22f ? road * 1.8f : 0};
+  for (float *v : {&sky, &green, &dirt, &white, &road, &warm, &gold, &lit, &top, &pale}) *v /= N; top /= .55f;
+  const bool nt = md < .16f && lo < .08f && lit < .12f; // tag order matches tools/gen_looks.py
+  float t[10] = {nt ? 1.f : 0, !nt && gold > .12f ? gold * 3 : 0, !nt && white > .3f ? white * 1.6f : 0, green > .14f ? green * 2 : 0, !nt && sky > .08f ? sky * 2.6f : 0, !nt && dirt > .16f ? dirt * 1.6f : 0, !nt && rg < .42f ? .7f : 0,
+                 !nt && sky < .03f && green < .05f && top < .3f && (warm > .4f || pale > .45f) ? .8f : 0, !nt && md > .42f && rg > .4f ? .6f : 0, road > .16f ? road * 2.6f : 0};
   Read r; std::vector<std::pair<float, int>> v;
-  for (int k = 1; k < NL; k++) { float a = !strcmp(LOOKS[k].n, "Film print") ? .3f : !strcmp(LOOKS[k].n, "Teal and orange") ? .25f : 0; for (int i = 0; i < 10; i++) a += t[i] * LOOKS[k].aff[i]; v.push_back({a, k}); }
+  for (int k = 1; k < NL; k++) { float a = !strcmp(LOOKS[k].n, "Film print") ? .3f : 0; for (int i = 0; i < 10; i++) a += t[i] * LOOKS[k].aff[i]; v.push_back({a, k}); }
   std::stable_sort(v.begin(), v.end(), [](auto &a, auto &b) { return a.first > b.first; }); for (int i = 0; i < NL - 1; i++) r.rank[i] = v[i].second;
-  const float lift = -cl((lo - .04f) * .62f, -.01f, .11f); auto L = [&](float x) { return std::max(0.f, x + lift * (1 - x)); };
-  const float g = cl(.95f / std::max(.3f, L(hi)), .9f, nt ? 1.12f : 1.3f), tg = nt ? .2f : t[2] > 0 ? .56f : .42f, m2 = cl(L(md) * g, .03f, .95f), wb = t[1] > 0 || nt ? .15f : .45f;
-  r.bal[0] = lift; r.bal[1] = r.bal[2] = r.bal[3] = g; r.bal[4] = cl((std::log(m2) / std::log(tg) - 1) * .6f, -.25f, .45f);
-  if (n > N * .05f) { float a[3]; for (int i = 0; i < 3; i++) a[i] = sum[i] / n; float y = lum(a); for (int i = 0; i < 3; i++) r.bal[1 + i] = g * cl(std::pow(y / a[i], wb), .9f, 1.1f); }
+  const float lift = -cl(soft(lo - .035f, .012f) * .7f, -.012f, .11f); auto L = [&](float x) { return std::max(0.f, x + lift * (1 - x)); };
+  const float g = 1 + cl(soft(.95f / std::max(.3f, L(hi)) - 1, .03f), -.1f, nt ? .12f : .3f), tg = nt ? .15f : t[2] > 0 ? .56f : .42f, m2 = cl(L(md) * g, .03f, .95f);
+  r.bal[0] = lift; r.bal[4] = cl(soft(std::log(m2) / std::log(tg) - 1, .08f) * .62f, -.25f, .45f);
+  float ga[3] = {1, 1, 1}, part = greys[0].size() / N, sure = cl(part / .25f);
+  if (part > .04f) {
+    float a[3], w[3], dot = 0; for (int i = 0; i < 3; i++) { auto &n = greys[i]; size_t h = n.size() / 2; std::nth_element(n.begin(), n.begin() + h, n.end()); a[i] = n[h]; if (n.size() % 2 == 0) a[i] = (a[i] + *std::max_element(n.begin(), n.begin() + h)) / 2; w[i] = std::pow(p4[i] / N, .25); }
+    float ya = lum(a), yw = lum(w); for (int i = 0; i < 3; i++) { ga[i] = ya / std::max(a[i], 1e-3f); dot += std::log(ga[i]) * std::log(yw / std::max(w[i], 1e-3f)); }
+    if (dot < 0) sure *= .4f;
+    const float e = (t[1] > 0 || nt ? .2f : .65f) * (.35f + .65f * sure); for (float &x : ga) x = cl(std::pow(x, e), .88f, 1.12f);
+    if (std::max({ga[0], ga[1], ga[2]}) - std::min({ga[0], ga[1], ga[2]}) < .015f) ga[0] = ga[1] = ga[2] = 1;
+  }
+  for (int i = 0; i < 3; i++) r.bal[1 + i] = cl(g * ga[i], .75f, 1.5f);
   return r;
 }
 
@@ -258,6 +291,8 @@ OfxStatus describeIn(OfxImageEffectHandle e) {
   dbl(ps, TW[0], "Strength", "How much of the look to apply.", 0, 150, 100, 1, 0);
   dbl(ps, TW[1], "Exposure", "Brighter or darker midtones.", -50, 50, 0, 1, 0); dbl(ps, TW[2], "Warmth", "Cooler to warmer.", -50, 50, 0, 1, 0); dbl(ps, TW[3], "Tint", "Green to magenta.", -50, 50, 0, 1, 0);
   dbl(ps, TW[4], "Contrast", "Softer to punchier.", -50, 50, 0, 1, 0); dbl(ps, TW[5], "Saturation", "Less to more color.", -50, 50, 0, 1, 0);
+  dbl(ps, TW[6], "Highlights", "Bright areas, below the very brightest.", -50, 50, 0, 1, 0); dbl(ps, TW[7], "Shadows", "Dark areas, above the very darkest.", -50, 50, 0, 1, 0); dbl(ps, TW[8], "Whites", "The brightest end.", -50, 50, 0, 1, 0); dbl(ps, TW[9], "Blacks", "The darkest end.", -50, 50, 0, 1, 0);
+  def(ps, kOfxParamTypePushButton, "resetAll", "Reset sliders", "Puts every slider back. The look, footage type and balance stay.");
   p = def(ps, kOfxParamTypeChoice, "footage", "Footage", "I-Log footage gets converted first. Normal color does not."); S(p, kOfxParamPropChoiceOption, "I-Log", 0); S(p, kOfxParamPropChoiceOption, "Normal color", 1); I(p, kOfxParamPropDefault, 0); I(p, kOfxParamPropAnimates, 0);
   p = def(ps, kOfxParamTypeString, "convLut", "Insta360 LUT file", "Path to Insta360's Ace Pro 2 I-Log to Rec.709 .cube file. Leave empty to use the one added in the Gurt Color app, or the built-in estimate if there is none."); S(p, kOfxParamPropStringMode, kOfxParamStringIsFilePath); I(p, kOfxParamPropStringFilePathExists, 1); S(p, kOfxParamPropDefault, ""); I(p, kOfxParamPropAnimates, 0);
   p = def(ps, kOfxParamTypeGroup, "balGroup", "Balance values", "Set by Auto balance. You can also change them by hand."); I(p, kOfxParamPropGroupOpen, 0);
@@ -293,6 +328,7 @@ OfxStatus changed(OfxImageEffectHandle e, OfxPropertySetHandle in) {
   auto tell = [&](const char *m) { if (gM) gM->message(e, kOfxMessageMessage, "gurtcolor", "%s", m); };
   if (!strcmp(n, "resetBal")) { const double z[5] = {0, 1, 1, 1, 0}; put(z, "Reset balance"); return kOfxStatOK; }
   if (!strcmp(n, "convLut")) { CubeP c; char *p = nullptr; if (auto h = par(e, n)) gA->paramGetValueAtTime(h, t, &p); if (p && *p && !conversion(p)) tell("Gurt Color couldn't read that LUT, so it's using its built-in I-Log estimate. Pick a 3D .cube file."); return kOfxStatOK; }
+  if (!strcmp(n, "resetAll")) { gA->paramEditBegin(ps, "Reset sliders"); for (int i = 0; i < 10; i++) if (auto h = par(e, TW[i])) gA->paramSetValue(h, i ? 0. : 100.); gA->paramEditEnd(ps); return kOfxStatOK; }
   if (!strcmp(n, "loadApp")) {
     FILE *f = openText(appFile("resolve_grade.txt")); if (!f) { tell("Nothing to load yet. In the Gurt Color app, press Send to Resolve first."); return kOfxStatOK; }
     char b[256]; std::vector<std::pair<std::string, std::string>> kv; while (kv.size() < 64 && fgets(b, sizeof b, f)) { b[strcspn(b, "\r\n")] = 0; if (char *q = strchr(b, '=')) { *q = 0; kv.push_back({b, q + 1}); } } fclose(f);
@@ -336,7 +372,7 @@ OfxStatus entry(const char *a, const void *h, OfxPropertySetHandle in, OfxProper
   return kOfxStatReplyDefault;
 }
 void setHost(OfxHost *h) { gHost = h; }
-OfxPlugin gPlugin = {kOfxImageEffectPluginApi, 1, PID, 1, 0, setHost, entry};
+OfxPlugin gPlugin = {kOfxImageEffectPluginApi, 1, PID, 1, 1, setHost, entry};
 }
 OfxExport int OfxGetNumberOfPlugins(void) { return 1; }
 OfxExport OfxPlugin *OfxGetPlugin(int i) { return i == 0 ? &gPlugin : nullptr; }
