@@ -1,3 +1,8 @@
+# 1.2.0
+- Smaller files option, on by default: about 65 Mbps for 4K30 H.264 and 40 for H.265
+
+- The export panel closes when everything exported, with a Show in folder button
+
 # 1.1.0
 - "For Resolve" export: ungraded H.264 copies that free Resolve on Windows can open
 

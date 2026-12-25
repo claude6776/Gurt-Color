@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { call, clock, floats, Frame, frame, Grade, Hello, Info, paths, pick, Read, save } from "./api";
+import { call, clock, floats, Frame, frame, Grade, Hello, Info, paths, pick, Read, reveal, save } from "./api";
 import ExportPanel, { useEngineEvents } from "./ExportPanel";
 import { Painter } from "./gl";
 
@@ -22,7 +22,7 @@ export default function App() {
   const [luts, setLuts] = useState<Record<string, Float32Array>>({});
   const [presets, setPresets] = useState<Record<string, Pick<Grade, "look" | "custom" | "tweaks">>>({});
   const [naming, setNaming] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ text: string; bad: boolean } | null>(null);
+  const [toast, setToast] = useState<{ text: string; bad: boolean; path?: string } | null>(null);
   const [scanning, setScanning] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [over, setOver] = useState(false);
@@ -30,10 +30,10 @@ export default function App() {
   const recent = useRef<string[]>([]);
   const clip = clips.find((c) => c.path === sel), grade = clip?.grade;
   const shown = scrub ?? clip?.frames?.[at] ?? null;
-  const say = useCallback((text: string, bad = false) => setToast({ text, bad }), []);
+  const say = useCallback((text: string, bad = false, path?: string) => setToast({ text, bad, path }), []);
   const oops = useCallback((e: any) => say(e?.message ?? String(e), true), [say]);
   const patch = useCallback((path: string, f: (c: Clip) => Partial<Clip>) => setClips((cs) => cs.map((c) => (c.path === path ? { ...c, ...f(c) } : c))), []);
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), toast.bad ? 7000 : 3500); return () => clearTimeout(t); }, [toast]);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), toast.path ? 15000 : toast.bad ? 7000 : 3500); return () => clearTimeout(t); }, [toast]);
 
   /* start: load looks, presets and the last session */
   useEffect(() => {
@@ -230,8 +230,8 @@ export default function App() {
         <button onClick={resolve}>Send to Resolve</button>
         <button className="go" onClick={() => setExporting(true)}>Export video</button>
       </fieldset></aside>
-      {toast && <div className={"toast glass" + (toast.bad ? " bad" : "")} role="status">{toast.text}</div>}
-      {exporting && <ExportPanel jobs={clips.filter((c) => c.state !== "failed").map((c) => ({ path: c.path, name: c.name, grade: c.stale ? null : c.grade ?? null, pending: c.stale ? c.grade : c.pending }))} current={clip ? { path: clip.path, name: clip.name, grade: grade ?? null } : null} onClose={() => setExporting(false)} />}
+      {toast && <div className={"toast glass" + (toast.bad ? " bad" : "")} role="status">{toast.text}{toast.path && <button onClick={() => { reveal(toast.path!); setToast(null); }}>Show in folder</button>}</div>}
+      {exporting && <ExportPanel jobs={clips.filter((c) => c.state !== "failed").map((c) => ({ path: c.path, name: c.name, grade: c.stale ? null : c.grade ?? null, pending: c.stale ? c.grade : c.pending }))} current={clip ? { path: clip.path, name: clip.name, grade: grade ?? null } : null} onClose={() => setExporting(false)} onDone={(n, last) => { setExporting(false); say(`Export finished. ${n} clip${n > 1 ? "s" : ""} saved.`, false, last); }} />}
     </div>
   );
 }

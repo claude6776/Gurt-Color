@@ -281,3 +281,21 @@ def test_for_resolve_copy_keeps_ilog_colors(engine, tmp_path):
     a, b = (video.grab(video.probe(p), .5).astype(float) for p in (src, done[0]["out"]))
     assert np.abs(a.mean((0, 1)) - b.mean((0, 1))).max() < .5 and np.abs(a - b).mean() < 1.5
     assert analysis.detect_mode(analysis.sample([b.astype(np.uint8)])) == "log"
+
+
+def test_smaller_files_hold_their_bitrate_on_hard_footage(engine, tmp_path):
+    src = make(tmp_path / "s.mp4", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=4", "-vf", "noise=alls=25:allf=t,format=yuv420p", "-preset", "ultrafast", "-crf", "10")
+    size = {}
+    for small in (True, False):
+        done, _ = run_export(engine, [{"path": str(src), "how": "raw"}], tmp_path, fmt="h264", small=small)
+        size[small] = Path(done[-1]["out"]).stat().st_size
+    target = 1920 * 1080 * 30 * .26 / 8 * 4
+    print(size, target)
+    assert size[True] < target * 1.35 and size[True] < size[False] * .7
+
+
+def test_every_encoder_has_small_settings():
+    for fmt, encs in (("h264", video.H264), ("h265", video.H265)):
+        for name, *_ in encs:
+            a = video.small_args(name, fmt, 3840, 2160, 30)
+            assert "-maxrate" in a and len(a) % 2 == 0

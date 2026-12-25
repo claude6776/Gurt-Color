@@ -135,6 +135,20 @@ def pick_encoder(fmt: str):
             return name, label, args
 
 
+def small_args(name: str, fmt: str, w: int, h: int, fps: float) -> list[str]:
+    """Bitrate-limited settings: about 65 Mbps for 4K30 H.264 and 40 for H.265, scaled by size and frame rate."""
+    bits = int(w * h * min(max(fps or 30, 24), 120) * (.26 if fmt == "h264" else .16))
+    rate = ["-maxrate", str(bits * 5 // 4), "-bufsize", str(bits * 2)]
+    if name.endswith("_amf"):
+        return ["-quality", "quality", "-rc", "vbr_peak", "-b:v", str(bits), *rate]
+    if name.endswith("_nvenc"):
+        return ["-preset", "p5", "-rc", "vbr", "-cq", "23", "-b:v", str(bits), *rate]
+    if name.endswith("_qsv"):
+        return ["-b:v", str(bits), *rate]
+    extra = ["-x265-params", "log-level=error"] if name == "libx265" else []
+    return ["-preset", "medium", "-crf", "20", "-maxrate", str(bits), "-bufsize", str(bits * 2), *extra]
+
+
 def free_name(folder: Path, stem: str, ext: str) -> Path:
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .")[:120] or "clip"
     p, n = folder / f"{stem}{ext}", 2
@@ -147,7 +161,7 @@ class Cancelled(Exception):
     pass
 
 
-def export(info, lut, out_dir, *, fmt="h265", height=0, suffix="graded", progress=lambda f: None, cancel: threading.Event | None = None) -> dict:
+def export(info, lut, out_dir, *, fmt="h265", height=0, small=False, suffix="graded", progress=lambda f: None, cancel: threading.Event | None = None) -> dict:
     """Stream decode -> LUT -> encode. The source is never touched and nothing is overwritten.
 
     lut=None only changes the format: colors stay as recorded, so I-Log is still I-Log.
@@ -172,11 +186,13 @@ def export(info, lut, out_dir, *, fmt="h265", height=0, suffix="graded", progres
         attempts.append((["-hwaccel", "auto"], ["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0"], "CPU"))
     else:
         name, label, args = pick_encoder(fmt)
+        if small:
+            args = small_args(name, fmt, w, h, info["fps"])
         tag = ["-tag:v", "hvc1"] if fmt == "h265" else []
         attempts.append((["-hwaccel", "auto"], ["-c:v", name, *args, *tag], label))
         cpu = {"h265": H265, "h264": H264}[fmt][-1]
         if label != "CPU":
-            attempts.append(([], ["-c:v", cpu[0], *cpu[2], *tag], "CPU"))
+            attempts.append(([], ["-c:v", cpu[0], *(small_args(cpu[0], fmt, w, h, info["fps"]) if small else cpu[2]), *tag], "CPU"))
     if len(attempts) == 1 and not still:
         attempts.append(([], attempts[0][1], attempts[0][2]))  # same again without GPU decoding
     audio = [] if still else ["-map", "0:a?", "-c:a", "copy" if info["audio"] in ("aac", "mp3", "ac3", "alac") else "aac", *([] if info["audio"] in ("aac", "mp3", "ac3", "alac") else ["-b:a", "320k"])]

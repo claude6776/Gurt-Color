@@ -219,7 +219,7 @@ class Engine:
             atomic_text(f, json.dumps(all_, indent=1))
         return {"presets": all_}
 
-    def do_export(self, jobs, out, fmt="h265", height=0):
+    def do_export(self, jobs, out, fmt="h265", height=0, small=True):
         if self.job and self.job.is_alive():
             raise GradeError("An export is already running.")
         if fmt not in ("h265", "h264", "prores") or not jobs:
@@ -227,11 +227,11 @@ class Engine:
         if not Path(out).is_dir():
             raise GradeError("That export folder doesn't exist.")
         self.cancel = threading.Event()
-        self.job = threading.Thread(target=self._export, args=(jobs, out, fmt, int(height)), daemon=True)
+        self.job = threading.Thread(target=self._export, args=(jobs, out, fmt, int(height), bool(small)), daemon=True)
         self.job.start()
         return {"count": len(jobs)}
 
-    def _export(self, jobs, out, fmt, height):
+    def _export(self, jobs, out, fmt, height, small):
         done, failed, cancel = 0, 0, self.cancel
         for i, j in enumerate(jobs):
             if cancel.is_set():
@@ -250,7 +250,7 @@ class Engine:
                 info = self.usable(j["path"])["info"]
                 if raw and info["image"]:
                     raise GradeError("Stills already open in Resolve.")
-                r = video.export(info, None if raw else bake(g, self.conv), out, suffix="for Resolve" if raw else "graded", fmt=fmt, height=height, progress=progress, cancel=cancel)
+                r = video.export(info, None if raw else bake(g, self.conv), out, suffix="for Resolve" if raw else "graded", fmt=fmt, height=height, small=small, progress=progress, cancel=cancel)
                 done += 1
                 tell("done", progress=1, out=r["path"], encoder=r["encoder"], look=g["look"])
             except video.Cancelled:
