@@ -38,3 +38,15 @@ jobs:
           if gh release view "v$V" >/dev/null 2>&1; then echo "v$V is already out"; exit 0; fi
           awk -v v="# $V" '$0==v{p=1;next} /^# /{p=0} p' docs/RELEASE-NOTES.md > notes.md
           gh release create "v$V" release/GurtColor-Setup-$V.exe release/GurtColor-Setup-$V.exe.blockmap release/latest.yml --title "Gurt Color $V" --notes-file notes.md --target "$GITHUB_SHA"
+      - name: Update from the previous release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=$(node -p "require('./app/package.json').version")
+          OLD=$(gh release list --json tagName --jq '.[].tagName' | grep -vx "v$V" | head -1)
+          [ -n "$OLD" ] || { echo "nothing older to update from"; exit 0; }
+          powershell -Command "Start-Process -Wait -FilePath 'C:/Program Files/Gurt Color/Uninstall Gurt Color.exe' -ArgumentList '/S'"; sleep 15
+          gh release download "$OLD" -p '*.exe' -D old
+          powershell -Command "Start-Process -Wait -FilePath (Get-ChildItem old/*.exe).FullName -ArgumentList '/S'"
+          rm -rf "/c/Program Files/Common Files/OFX/Plugins/GurtColor.ofx.bundle"
+          node tests/update_smoke.js "C:/Program Files/Gurt Color/Gurt Color.exe" "$V"
+          for i in $(seq 20); do test -f "/c/Program Files/Common Files/OFX/Plugins/GurtColor.ofx.bundle/Contents/Win64/GurtColor.ofx" && exit 0; sleep 3; done; echo "effect wasn't reinstalled"; exit 1

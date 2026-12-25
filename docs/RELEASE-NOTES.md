@@ -1,3 +1,6 @@
+# 1.3.1
+- Every release now has its update tested on Windows
+
 # 1.3.0
 - Update button: new versions install from inside the app
 
