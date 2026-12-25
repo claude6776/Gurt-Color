@@ -12,7 +12,7 @@ Electron app (app/) --JSON lines over stdin/stdout--> Python engine (engine/) --
 - Working space is display-referred Rec.709, gamma 2.4, full-range RGB floats. Untagged HD video is treated as Rec.709 limited range.
 - `looks.json` is the only list of looks. `tools/gen_looks.py` turns it into the plugin's table.
 - Exports stream through FFmpeg in float with tetrahedral interpolation. Encoders are tried in order AMD, NVIDIA, Intel, CPU, each with a real test encode.
-- No network port and no internet access. The plugin only reads two small files.
+- No network port. The app can only reach GitHub, to check for new releases. Footage never leaves the PC. The plugin only reads two small files.
 
 ## Build
 Needs Node 20+, Python 3.11+ with NumPy, onnxruntime, imageio-ffmpeg and pytest, and MinGW-w64.

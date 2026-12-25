@@ -10,10 +10,11 @@ const g = (window as any).gurt as {
   pick(what: "clips" | "folder" | "image" | "cube"): Promise<string[]>;
   save(name: string): Promise<string | null>;
   reveal(path: string): void;
+  update(what: "check" | "download" | "install"): Promise<void>;
   paths(files: File[]): string[];
   onEvent(f: (m: any) => void): void;
 };
-export const { pick, save, reveal, paths, onEvent } = g;
+export const { pick, save, reveal, paths, onEvent, update } = g;
 export async function call<T = any>(cmd: string, args: object = {}): Promise<T> {
   const r = await g.call(cmd, args);
   if (r.error !== undefined) throw new Error(r.error);

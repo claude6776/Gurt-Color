@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { call, clock, floats, Frame, frame, Grade, Hello, Info, paths, pick, Read, reveal, save } from "./api";
+import { call, clock, floats, Frame, frame, Grade, Hello, Info, paths, pick, Read, reveal, save, update } from "./api";
 import ExportPanel, { useEngineEvents } from "./ExportPanel";
 import { Painter } from "./gl";
 
@@ -24,6 +24,7 @@ export default function App() {
   const [naming, setNaming] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; bad: boolean; path?: string } | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [up, setUp] = useState<{ state: string; version?: string; percent?: number }>({ state: "idle" });
   const [exporting, setExporting] = useState(false);
   const [over, setOver] = useState(false);
   const view = useRef<HTMLCanvasElement>(null), painter = useRef<Painter | null>(null), thumbs = useRef<Painter | null>(null);
@@ -49,7 +50,9 @@ export default function App() {
     }).catch((e) => setFatal(e.message));
   }, [oops, say]);
   useEffect(() => { if (!hello) return; const t = setTimeout(() => { try { localStorage.setItem("session", JSON.stringify(clips.map((c) => ({ path: c.path, grade: c.grade, pending: c.pending, stale: c.stale })))); } catch {} }, 400); return () => clearTimeout(t); }, [clips, hello]);
-  useEngineEvents((m) => { if (m.event === "engine_down") say("The color engine stopped. It restarts on your next click.", true); });
+  useEngineEvents((m) => {
+    if (m.event === "update") setUp((u) => ({ ...u, ...m }));
+    if (m.event === "engine_down") say("The color engine stopped. It restarts on your next click.", true); });
 
   const add = useCallback(async (p: string[]) => {
     if (!p.length) return;
@@ -196,6 +199,7 @@ export default function App() {
           <button className={hello?.conversion ? "good" : "warn"} onClick={() => conversion()}>{hello?.conversion ? "Insta360 LUT: on" : "Add Insta360's I-Log LUT"}</button>
           <small>{hello?.conversion ? "Click to replace it." : "Using an estimate until you do. Colors may be a bit off."}</small>
           <small>{hello?.plugin ? "Resolve plugin: installed" : hello?.resolve ? "Resolve plugin: missing. Reinstall Gurt Color." : "Resolve not found. Everything else works."}</small>
+          <Updates up={up} version={hello?.version} />
         </div>
       </nav>
 
@@ -236,6 +240,13 @@ export default function App() {
   );
 }
 
+function Updates({ up, version }: { up: { state: string; version?: string; percent?: number }; version?: string }) {
+  if (up.state === "available") return <button className="go" onClick={() => update("download")}>Update to {up.version}</button>;
+  if (up.state === "downloading") return <button disabled>Downloading {up.percent ?? 0}%</button>;
+  if (up.state === "ready") return <button className="go" onClick={() => update("install")}>Restart to update</button>;
+  const word = { checking: "checking", current: "up to date", failed: "couldn't check, try again" }[up.state] ?? "check for updates";
+  return <button className="plain" disabled={up.state === "checking"} onClick={() => update("check")}>Version {version}: {word}</button>;
+}
 function Slider({ id, label, lo, hi, home, v, set }: { id: string; label: string; lo: number; hi: number; home: number; v: number; set: (v: number) => void }) {
   return <label className="slider" htmlFor={id}><span>{label}</span><output>{Math.round(v)}</output>
     <input id={id} type="range" min={lo} max={hi} step={1} value={v} onChange={(e) => set(+e.target.value)} onDoubleClick={() => set(home)} title="Double-click to reset" /></label>;

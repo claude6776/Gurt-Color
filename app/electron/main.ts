@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from "elect
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Engine } from "./engine";
+import { updates } from "./updates";
 
 // GPU drivers vary; a black preview is worse than a slower one, so allow the software fallback.
 app.commandLine.appendSwitch("enable-unsafe-swiftshader");
@@ -17,11 +18,13 @@ const engine = new Engine((m) => {
   if (win && !win.isDestroyed()) win.webContents.send("event", m);
 });
 
+const updater = updates((m) => { if (win && !win.isDestroyed()) win.webContents.send("event", m); });
+
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND"); // fully offline: no name ever resolves
-  app.commandLine.appendSwitch("no-proxy-server");
+  // The only sites this app can reach are GitHub's, for updates.
+  app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND , EXCLUDE github.com , EXCLUDE *.github.com , EXCLUDE *.githubusercontent.com");
   app.whenReady().then(() => {
     session.defaultSession.setSpellCheckerEnabled(false);
     Menu.setApplicationMenu(null);
@@ -36,6 +39,7 @@ else {
       if (exporting && dialog.showMessageBoxSync(win!, { type: "warning", message: "An export is still running.", detail: "Quitting stops it. Finished clips are kept.", buttons: ["Keep going", "Quit"], defaultId: 0, cancelId: 0 }) === 0) e.preventDefault();
     });
     win.loadFile(join(__dirname, "ui/index.html"));
+    win.webContents.once("did-finish-load", () => setTimeout(() => updater.check(false), 3000));
   });
   app.on("window-all-closed", () => app.quit());
   app.on("will-quit", () => engine.stop());
@@ -44,6 +48,11 @@ else {
 ipcMain.handle("engine", (_e, cmd: string, args: object) => {
   if (!COMMANDS.has(cmd)) return { error: "Unknown command." };
   return engine.call(cmd, args);
+});
+ipcMain.handle("update", async (_e, what: string) => {
+  if (what === "check") await updater.check(true);
+  if (what === "download") await updater.download();
+  if (what === "install" && !exporting) { await engine.stopAndWait(12000); updater.install(); }
 });
 const VIDEO = ["mp4", "mov", "m4v", "mkv", "avi", "webm", "insv", "mts"], IMAGE = ["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff"];
 ipcMain.handle("pick", async (_e, what: "clips" | "folder" | "image" | "cube") => {

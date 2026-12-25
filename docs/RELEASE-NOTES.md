@@ -1,3 +1,6 @@
+# 1.3.0
+- Update button: new versions install from inside the app
+
 # 1.2.0
 - Smaller files option, on by default: about 65 Mbps for 4K30 H.264 and 40 for H.265
 

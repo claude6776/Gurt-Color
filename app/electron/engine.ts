@@ -58,4 +58,11 @@ export class Engine {
   }
   /** Closing stdin lets the engine stop FFmpeg and remove its partial file. */
   stop() { this.stopping = true; this.p?.stdin?.end(); }
+  /** The installer can't replace files the engine still has open. */
+  stopAndWait(ms: number): Promise<void> {
+    const p = this.p;
+    this.stop();
+    if (!p) return Promise.resolve();
+    return new Promise((done) => { const t = setTimeout(() => { p.kill(); done(); }, ms); p.once("exit", () => { clearTimeout(t); done(); }); });
+  }
 }
