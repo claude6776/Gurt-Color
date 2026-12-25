@@ -9,6 +9,8 @@ const installed = () => { try { return execFileSync("powershell", ["-Command", `
   app.process().stderr.on("data", (d) => process.stderr.write(d));
   const w = await app.firstWindow();
   w.setDefaultTimeout(240000);
+  // GitHub can take a minute to list a release that was just published, so ask again until it shows.
+  for (let i = 0; i < 20 && !(await w.isVisible(`text=Update to ${want}`)); i++) { await w.waitForTimeout(15000); await w.click("text=/^Version /", { timeout: 2000 }).catch(() => {}); await w.waitForTimeout(3000); }
   await w.click(`text=Update to ${want}`);
   await w.click("text=Restart to update");
   for (let i = 0; i < 60; i++) {
