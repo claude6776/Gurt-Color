@@ -3,19 +3,23 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 
-from .color import GradeError, clean_grade
+from .color import GradeError
+from .plan import clean_cuts, clean_segments
+from .spatial import clean_grade
+from .tracks import used_ids
 from .library import atomic_text, load_json
 
-EXT = ".gurtcolor"
+EXT, VERSION = ".gurtcolor", 3
 
 
 def clean_project(d) -> dict:
     if not isinstance(d, dict) or d.get("app") != "gurt-color" or not isinstance(d.get("clips"), list):
         raise GradeError("That isn't a Gurt Color project.")
-    if d.get("version", 2) > 2:
+    if d.get("version", 2) > VERSION:
         raise GradeError("That project was made with a newer Gurt Color. Update first.")
     clips = []
     for c in d["clips"]:
@@ -25,13 +29,54 @@ def clean_project(d) -> dict:
             g = clean_grade(c["grade"]) if c.get("grade") else None
         except GradeError:
             g = None  # one damaged grade shouldn't cost the whole project
-        clips.append({"path": c["path"], "grade": g, "approved": bool(c.get("approved")) and g is not None, "favorite": bool(c.get("favorite")), "size": int(c.get("size") or 0)})
-    keep = {k: d.get(k) for k in ("batch", "export", "reference", "selected") if d.get(k) is not None}
-    return {"app": "gurt-color", "version": 2, "clips": clips, "history": [h for h in d.get("history", []) if isinstance(h, dict)][-200:], **keep}
+        extra = {}
+        for k, f in (("cuts", clean_cuts), ("segments", clean_segments)):
+            try:
+                extra[k] = f(c.get(k))
+            except (GradeError, TypeError, AttributeError):
+                extra[k] = []
+        versions = []
+        for v in (c.get("versions") or [])[:12]:
+            try:
+                versions.append({"name": str(v["name"])[:40], "grade": clean_grade(v["grade"])})
+            except (GradeError, KeyError, TypeError):
+                continue
+        extra.update(versions=versions, curve=str(c["curve"])[:24] if c.get("curve") else None)
+        clips.append({**extra, "path": c["path"], "grade": g, "approved": bool(c.get("approved")) and g is not None, "favorite": bool(c.get("favorite")), "size": int(c.get("size") or 0)})
+    keep = {k: d.get(k) for k in ("batch", "export", "reference", "selected", "tracks") if d.get(k) is not None}
+    return {"app": "gurt-color", "version": VERSION, "clips": clips, "history": [h for h in d.get("history", []) if isinstance(h, dict)][-200:], **keep}
+
+
+def keep_original(path: Path):
+    """The first time a version 2 project is saved over, its original is kept beside it, for good."""
+    try:
+        old = json.loads(path.read_text("utf-8"))
+        kept = path.with_name(f"{path.stem} (version 2){path.suffix}")
+        if isinstance(old, dict) and old.get("version", 2) < VERSION and not kept.exists():
+            shutil.copy2(path, kept)
+    except (OSError, ValueError):
+        pass
+
+
+def back_up_app_data(folder: Path):
+    """Before version 3 writes anything, set aside what version 2 left."""
+    kept = folder / "backup from version 2"
+    if (folder / "storage.json").exists() or kept.exists() or not (folder / "autosave.json").exists():
+        return
+    try:
+        kept.mkdir()
+        for n in ("autosave.json", "looks.json", "settings.json", "exports.json", "conversion.cube", "resolve_grade.txt"):
+            if (folder / n).exists():
+                shutil.copy2(folder / n, kept / n)
+        if (folder / "luts").is_dir():
+            shutil.copytree(folder / "luts", kept / "luts")
+    except OSError:
+        pass
 
 
 class Projects:
-    def __init__(self, folder: Path):
+    def __init__(self, folder: Path, tracks=None):
+        self.tracks = tracks
         self.dir, self.auto, self.settings = folder, folder / "autosave.json", folder / "settings.json"
         self.open_flag = folder / "running.flag"
 
@@ -52,8 +97,11 @@ class Projects:
         if path.suffix.lower() != EXT:
             path = path.with_name(path.name + EXT)
         d = clean_project(data)
+        if self.tracks:  # so a project still works on another PC
+            d["tracks"] = self.tracks.pack(used_ids(d["clips"]))
         d["saved"] = time.strftime("%Y-%m-%d %H:%M:%S")
         try:
+            keep_original(path)
             if path.exists():  # one step back if a save goes wrong
                 os.replace(path, path.with_name(path.name + ".backup"))
             atomic_text(path, json.dumps(d, indent=1))
@@ -70,6 +118,8 @@ class Projects:
             if isinstance(e, GradeError):
                 raise
             raise GradeError("That project couldn't be read. A .backup file next to it holds the save before.") from e
+        if self.tracks:
+            self.tracks.unpack(d.pop("tracks", None))
         self._recent(str(path))
         return {"path": str(path), "name": path.stem, "project": self.locate(d, path.parent), "recent": self.recent()}
 

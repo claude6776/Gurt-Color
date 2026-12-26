@@ -12,7 +12,10 @@ from pathlib import Path
 
 import numpy as np
 
-from .color import BY_NAME, GradeError, clean_grade, read_cube, write_cube
+from .color import BY_NAME, GradeError, read_cube, write_cube
+from .spatial import clean_grade, is_spatial
+
+LAYERS = ("detail", "vignette", "masks")
 
 
 def atomic_text(path: Path, text: str):
@@ -55,12 +58,19 @@ class Library:
 
     def _clean(self, x) -> dict | None:
         try:
-            g = clean_grade({k: x.get(k) for k in ("look", "custom", "tweaks", "lut") if x.get(k) is not None})
+            g = clean_grade({k: x.get(k) for k in ("look", "custom", "tweaks", "lut", *LAYERS, "layers") if x.get(k) is not None})
             if g["look"] == "LUT" and not re.fullmatch(r"[0-9a-f]{16}", g["lut"]):
                 return None
-            return {"id": str(x.get("id") or uuid.uuid4().hex[:12]), "name": str(x.get("name") or "My look").strip()[:60] or "My look", "look": g["look"], "custom": g["custom"], "lut": g["lut"], "tweaks": g["tweaks"]}
+            return {"id": str(x.get("id") or uuid.uuid4().hex[:12]), "name": str(x.get("name") or "My look").strip()[:60] or "My look", "look": g["look"], "custom": g["custom"], "lut": g["lut"], "tweaks": g["tweaks"], **self._layers(g)}
         except (GradeError, AttributeError):
             return None
+
+    @staticmethod
+    def _layers(g):
+        """Masks travel with a look, but where they moved in one clip means nothing in another."""
+        if not (is_spatial(g) or g["masks"]):
+            return {}
+        return {"detail": g["detail"], "vignette": g["vignette"], "masks": [{**m, "track": None, "keys": [], "t": 0.0} for m in g["masks"]]}
 
     def _save(self):
         atomic_text(self.file, json.dumps({"items": self.items, "favorites": self.favorites}, indent=1))
@@ -75,7 +85,7 @@ class Library:
         return name
 
     def add(self, name, grade):
-        x = self._clean({"name": name, **{k: grade.get(k) for k in ("look", "custom", "lut", "tweaks")}})
+        x = self._clean({"name": name, **{k: grade.get(k) for k in ("look", "custom", "lut", "tweaks", *LAYERS)}})
         if not x:
             raise GradeError("That look couldn't be saved.")
         x["name"] = self._name(x["name"])
@@ -141,7 +151,7 @@ class Library:
         x = next((i for i in self.items if i["id"] == id), None)
         if not x:
             raise GradeError("That look isn't there anymore.")
-        d = {"app": "gurt-color-look", "version": 2, "look": {k: v for k, v in x.items() if k != "id"}}
+        d = {"app": "gurt-color-look", "version": 3, "look": {k: v for k, v in x.items() if k != "id"}}
         if x["look"] == "LUT":
             a = self.lut(x)
             d["lut"] = {"n": a.shape[0], "data": base64.b64encode(zlib.compress(np.round(a * 65535).astype(np.uint16).tobytes())).decode()}

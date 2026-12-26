@@ -10,6 +10,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from queue import Empty, Queue
 
 import numpy as np
 
@@ -160,6 +161,14 @@ def encoder_args(name: str, bits: int, quality: str) -> list[str]:
 
 
 # ---- export ----
+def exact_fps(fps: float) -> str:
+    """59.94 on screen is 60000/1001 in the file. Rounding it would drift out of sync with the sound."""
+    for n in (24, 30, 48, 60, 100, 120, 240):
+        if abs(fps - n * 1000 / 1001) < .006 * n / 24:
+            return f"{n * 1000}/1001"
+    return f"{fps:.5f}".rstrip("0").rstrip(".") or "30"
+
+
 def free_name(folder: Path, stem: str, ext: str) -> Path:
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .")[:120] or "clip"
     p, n = folder / f"{stem}{ext}", 2
@@ -172,8 +181,11 @@ class Cancelled(Exception):
     pass
 
 
-def export(info, lut, out_dir, *, fmt="h265", height=0, quality="balanced", mbps=0, depth=8, suffix="graded", progress=lambda f: None, cancel: threading.Event | None = None) -> dict:
-    """Stream decode -> LUT -> encode. The source is never touched and nothing is overwritten.
+def export(info, lut, out_dir, *, fmt="h265", height=0, quality="balanced", mbps=0, depth=8, suffix="graded", progress=lambda f: None, cancel: threading.Event | None = None, plan=None, span: tuple[float, float] | None = None) -> dict:
+    """Stream decode -> grade -> encode. The source is never touched and nothing is overwritten.
+
+    plan: a plan.Plan when the grade has masks, scenes or anything else a single LUT can't hold.
+    span: (start, end) in seconds to export only that part.
 
     lut=None only changes the format: colors stay as recorded, so I-Log is still I-Log.
     """
@@ -182,6 +194,13 @@ def export(info, lut, out_dir, *, fmt="h265", height=0, quality="balanced", mbps
     if not folder.is_dir():
         raise GradeError("That export folder doesn't exist.")
     still = info["image"]
+    a, b = (max(0.0, span[0]), min(span[1], info["seconds"])) if span and not still else (0.0, info["seconds"])
+    if not still and b - a < .05:
+        raise GradeError("That selection is too short to export.")
+    whole = still or (a <= .001 and b >= info["seconds"] - .001)
+    cut = [] if whole else ["-ss", f"{a:.4f}"]
+    length = [] if whole else ["-t", f"{b - a:.4f}"]
+    want = info if whole else {**info, "seconds": b - a}
     ext = ".png" if still else ".mov" if fmt == "prores" else ".mp4"
     out = free_name(folder, f"{Path(info['name']).stem} {suffix}", ext)
     part = out.with_name(out.stem + ".part" + ext)
@@ -210,7 +229,8 @@ def export(info, lut, out_dir, *, fmt="h265", height=0, quality="balanced", mbps
             attempts.append(([], ["-c:v", cpu, *encoder_args(cpu, bits, quality), *tag], "CPU", pixel_format(cpu, depth)))
     if len(attempts) == 1 and not still:
         attempts.append(([], *attempts[0][1:]))  # same again without GPU decoding
-    audio = [] if still else ["-map", "0:a?", "-c:a", "copy" if info["audio"] in ("aac", "mp3", "ac3", "alac") else "aac", *([] if info["audio"] in ("aac", "mp3", "ac3", "alac") else ["-b:a", "320k"])]
+    keep = whole and info["audio"] in ("aac", "mp3", "ac3", "alac")
+    audio = [] if still else ["-map", "0:a?", "-c:a", "copy" if keep else "aac", *([] if keep else ["-b:a", "320k"])]  # a trim is re-encoded, so sound starts on the exact moment
     problem = ""
     with tempfile.TemporaryDirectory(prefix="gurt_", ignore_cleanup_errors=True) as tmp:
         if lut is not None:
@@ -223,26 +243,30 @@ def export(info, lut, out_dir, *, fmt="h265", height=0, quality="balanced", mbps
             for n, (hw, enc, label, pix) in enumerate(attempts):
                 vf = grade_vf + (tail(pix) if lut is not None else tail(pix).split(",", 1)[1])
                 err = open(Path(tmp) / "err.txt", "w+b")
-                p = subprocess.Popen([find_ffmpeg(), "-hide_banner", "-nostdin", "-v", "error", "-y", *hw, "-i", os.path.abspath(info["path"]), "-map", "0:v:0", *audio, "-map_metadata", "0", "-vf", vf, *enc,
+                if plan is not None:
+                    code = _render_plan(info, plan, part, w, h, a, b, hw, enc, audio, pix, still, err, tmp, progress, cancel)
+                    problem = _last_line(err)
+                    if cancel.is_set():
+                        raise Cancelled()
+                    if code == 0 and part.exists() and part.stat().st_size > 0:
+                        return _finish(part, out, want, w, h, label, attempts[0][2], progress)
+                    if "No space left" in problem[0]:
+                        raise GradeError("The drive is full.")
+                    continue
+                p = subprocess.Popen([find_ffmpeg(), "-hide_banner", "-nostdin", "-v", "error", "-y", *hw, *cut, "-i", os.path.abspath(info["path"]), *length, "-map", "0:v:0", *audio, "-map_metadata", "0", "-vf", vf, *enc,
                                       *(["-movflags", "+faststart"] if not still else []), "-progress", "pipe:1", os.path.abspath(part)], stdout=subprocess.PIPE, stderr=err, cwd=tmp, **NOWIN)
                 watcher = threading.Thread(target=lambda: _kill_on(cancel, p), daemon=True)
                 watcher.start()
                 for line in p.stdout:
                     m = re.match(rb"out_time_us=(\d+)", line)
                     if m and info["seconds"]:
-                        progress(min(.999, int(m[1]) / 1e6 / info["seconds"]))
+                        progress(min(.999, int(m[1]) / 1e6 / want["seconds"]))
                 code = p.wait()
-                err.seek(0)
-                problem = err.read().decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
-                err.close()
+                problem = _last_line(err)
                 if cancel.is_set():
                     raise Cancelled()
                 if code == 0 and part.exists() and part.stat().st_size > 0:
-                    check_output(part, info, w, h)
-                    os.replace(part, out)
-                    progress(1.0)
-                    first = attempts[0][2]
-                    return {"path": str(out), "encoder": label, "bytes": out.stat().st_size, "note": f"The {first} encoder failed, so the CPU did this one." if first != label else ""}
+                    return _finish(part, out, want, w, h, label, attempts[0][2], progress)
                 if "No space left" in problem[0]:
                     raise GradeError("The drive is full.")
         finally:
@@ -253,6 +277,124 @@ def export(info, lut, out_dir, *, fmt="h265", height=0, quality="balanced", mbps
                 except PermissionError:
                     cancel.wait(.1)
     raise GradeError(f"Couldn't export {info['name']}. {problem[0]}".strip())
+
+
+def _last_line(err) -> list[str]:
+    err.seek(0)
+    out = err.read().decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
+    err.close()
+    return out
+
+
+def _finish(part, out, want, w, h, label, first, progress) -> dict:
+    check_output(part, want, w, h)
+    os.replace(part, out)
+    progress(1.0)
+    return {"path": str(out), "encoder": label, "bytes": out.stat().st_size, "note": f"The {first} encoder failed, so the CPU did this one." if first != label else ""}
+
+
+def _render_plan(info, plan, part, w, h, a, b, hw, enc, audio, pix, still, err, tmp, progress, cancel) -> int:
+    """Original footage -> FFmpeg decode -> native renderer -> FFmpeg encode, three steps running side by side."""
+    from .native import Renderer
+    r = Renderer()
+    try:
+        if still:
+            f = grab(info, 0, info["width"]).astype(np.float32) / 255
+            px = np.clip(r.rgb(f, *plan.at(0.0)) * 255 + .5, 0, 255).astype(np.uint8)
+            q = subprocess.run([find_ffmpeg(), "-hide_banner", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{px.shape[1]}x{px.shape[0]}", "-i", "-", *enc, os.path.abspath(part)], input=px.tobytes(), stderr=err, stdout=subprocess.DEVNULL, **NOWIN)
+            return q.returncode
+        same = (w, h) == (info["width"] // 2 * 2, info["height"] // 2 * 2)
+        sub, size = (1, 1) if same and info["pix"] == "yuvj420p" else (1, 2) if same else (0, 2)
+        cw, ch = ((w + 1) // 2, (h + 1) // 2) if sub else (w, h)
+        n_in = (w * h + 2 * cw * ch) * size
+        deep = 10 if "10" in pix else 8
+        osub = 0 if pix.startswith("yuv422") else 1
+        ow, oh = ((w + 1) // 2, (h + 1) // 2) if osub else (w, h)
+        n_out = (w * h + 2 * ow * oh) * (2 if deep > 8 else 1)
+        fps = exact_fps(info["fps"] or 30)
+        rate = float(eval_rate(fps))
+        fin = "yuv420p" if (sub, size) == (1, 1) else "yuv420p16le" if sub else "yuv444p16le"
+        mid = ("yuv420p10le" if osub else "yuv444p10le") if deep > 8 else "yuv420p"
+        vf = f"fps={fps},scale={w}:{h}:flags={'bilinear' if same else 'lanczos'}+accurate_rnd{_matrix_in(info)}:out_color_matrix=bt709:out_range=pc,format={fin}"
+        inp = [*(["-ss", f"{a:.4f}"] if a > .001 else []), "-i", os.path.abspath(info["path"]), "-t", f"{b - a:.4f}"]
+        dec = subprocess.Popen([find_ffmpeg(), "-hide_banner", "-nostdin", "-v", "error", *hw, *inp, "-map", "0:v:0", "-vf", vf, "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0, **NOWIN)
+        tags = f"setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709,format={pix}"
+        sound = [x.replace("0:a?", "1:a?") for x in audio]
+        out = subprocess.Popen([find_ffmpeg(), "-hide_banner", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", mid, "-color_range", "tv", "-colorspace", "bt709", "-s", f"{w}x{h}", "-r", fps, "-i", "-", *(inp if info["audio"] else []),
+                                "-map", "0:v:0", *(sound if info["audio"] else []), *(["-map_metadata", "1"] if info["audio"] else []), "-vf", tags, *enc, "-movflags", "+faststart", os.path.abspath(part)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err, cwd=tmp, bufsize=0, **NOWIN)
+        stop = threading.Event()
+        free_in, full, free_out, done = Queue(), Queue(), Queue(), Queue()
+        for _ in range(3):
+            free_in.put(np.empty(n_in, np.uint8))
+            free_out.put(np.empty(n_out, np.uint8))
+
+        def take(q):
+            while not (stop.is_set() or cancel.is_set()):
+                try:
+                    return q.get(timeout=.2)
+                except Empty:
+                    pass
+            return None
+
+        def read():
+            try:
+                while (buf := take(free_in)) is not None:
+                    v, got = memoryview(buf), 0
+                    while got < n_in:
+                        k = dec.stdout.readinto(v[got:])
+                        if not k:
+                            return
+                        got += k
+                    full.put(buf)
+            finally:
+                full.put(None)
+
+        def write():
+            try:
+                while (buf := take(done)) is not None:
+                    v, put = memoryview(buf), 0
+                    while put < n_out:
+                        put += out.stdin.write(v[put:]) or 0
+                    free_out.put(buf)
+            except OSError:
+                stop.set()  # the encoder quit; its message is in err
+        rt, wt = threading.Thread(target=read, daemon=True), threading.Thread(target=write, daemon=True)
+        rt.start()
+        wt.start()
+        i, total = 0, max(1, round((b - a) * rate))
+        try:
+            while (buf := take(full)) is not None:
+                o = take(free_out)
+                if o is None:
+                    break
+                r.yuv(buf, o, w, h, size, sub, deep, osub, *plan.at(a + i / rate), seed=i * 7919)
+                free_in.put(buf)
+                done.put(o)
+                i += 1
+                progress(min(.999, i / total))
+        finally:
+            done.put(None)
+            wt.join(60 if not cancel.is_set() else 2)
+            if cancel.is_set() or stop.is_set():
+                out.kill()
+            try:
+                out.stdin.close()
+            except OSError:
+                pass
+            dec.kill()
+            dec.stdout.close()
+            stop.set()
+            code = out.wait()
+            dec.wait()
+            rt.join(5)
+        return code if i else 1
+    finally:
+        r.close()
+
+
+def eval_rate(s: str) -> float:
+    n, _, d = s.partition("/")
+    return float(n) / float(d or 1)
 
 
 def check_output(path, src, w, h):
@@ -305,6 +447,11 @@ def copy_preview(low, dest: Path) -> bool:
         part.unlink(missing_ok=True)
 
 
+def proxy_bits(height: int) -> int:
+    """Version 2 copies ran at 70 Mbps. This looks the same at preview size."""
+    return 9_000_000 if height > 800 else 5_000_000 if height > 600 else 3_000_000
+
+
 def make_proxy(info, dest: Path, height: int, progress=lambda f: None, cancel: threading.Event | None = None):
     """A small, ungraded, quick-to-seek copy for smooth playback. Exports never read it."""
     cancel = cancel or threading.Event()
@@ -312,11 +459,12 @@ def make_proxy(info, dest: Path, height: int, progress=lambda f: None, cancel: t
     k = min(1, height / min(w, h))
     w, h = round(w * k / 2) * 2, round(h * k / 2) * 2
     part = dest.with_name(dest.stem + ".part.mp4")
-    vf = f"scale={w}:{h}:flags=area+accurate_rnd{_matrix_in(info)}:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+    rate = "fps=30000/1001," if info["fps"] > 45 else ""  # half the frames is plenty to judge color by
+    vf = f"{rate}scale={w}:{h}:flags=area+accurate_rnd{_matrix_in(info)}:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
     try:
         for hw in (["-hwaccel", "auto"], []):
-            p = subprocess.Popen([find_ffmpeg(), "-hide_banner", "-nostdin", "-v", "quiet", "-y", *hw, "-i", info["path"], "-map", "0:v:0", "-map", "0:a:0?", "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-g", "15", "-bf", "0",
-                                  "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-progress", "pipe:1", str(part)], stdout=subprocess.PIPE, **NOWIN)
+            p = subprocess.Popen([find_ffmpeg(), "-hide_banner", "-nostdin", "-v", "quiet", "-y", *hw, "-i", info["path"], "-map", "0:v:0", "-map", "0:a:0?", "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-maxrate", str(proxy_bits(h)), "-bufsize", str(proxy_bits(h) * 2), "-g", "30", "-bf", "0",
+                                  "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-progress", "pipe:1", str(part)], stdout=subprocess.PIPE, **NOWIN)
             threading.Thread(target=_kill_on, args=(cancel, p), daemon=True).start()
             for line in p.stdout:
                 m = re.match(rb"out_time_us=(\d+)", line)

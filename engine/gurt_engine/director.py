@@ -10,8 +10,11 @@ import copy
 
 import numpy as np
 
-from .analysis import analyse, clip, match_reference
-from .color import BY_NAME, LUMA, clean_grade, convert, default_grade, grade_pixels, params
+from .analysis import clip
+from .color import BY_NAME, LUMA, convert, default_grade, grade_pixels, params
+from .layers import apply_look, variant_for
+from .reference import match
+from .spatial import clean_grade
 
 LIMIT = {"exposure": 14.0, "warmth": 6.0, "tint": 4.0}
 
@@ -71,6 +74,18 @@ def _nudge(px, g, conv, lut, goal, pull, limit):
     return g
 
 
+def dress(g: dict, c: dict, r: dict, base: dict | None) -> dict:
+    """Add what the look brings besides color, and keep masks the user already made on this clip."""
+    mine = [m for m in clean_grade(c.get("grade"))["masks"] if not m["from"]] if c.get("grade") else []
+    if base:  # copied from another clip: its layers come along, but not where its masks moved
+        g.update({k: copy.deepcopy(base[k]) for k in ("detail", "vignette", "layers")})
+        g["masks"] = [{**copy.deepcopy(m), "track": None, "keys": [], "t": 0.0} for m in base["masks"] if m["from"]]
+    elif BY_NAME.get(g["look"], {}).get("layers"):
+        g = apply_look(g, g["look"], variant_for(BY_NAME[g["look"]], r["tags"]))
+    g["masks"] += mine
+    return clean_grade(g)
+
+
 def direct(clips: list[dict], how: str, *, conv=None, look=None, ref=None, ref_clip=None, luts=lambda g: None, step=lambda i, n: None) -> dict:
     """clips: [{path, px, mode, read, grade?, locked?}]. Returns a grade per clip plus what a reviewer needs to see.
 
@@ -86,7 +101,7 @@ def direct(clips: list[dict], how: str, *, conv=None, look=None, ref=None, ref_c
         style = {k: base[k] for k in ("look", "custom", "lut")}
     if how == "image":
         # one look for the session, built from all clips after their own technical fixes
-        k = [match_reference(c["px"], ref, c["mode"], r["balance"], conv) for c, r in zip(clips, reads)]
+        k = [match(c["px"], ref, c["mode"], r["balance"], conv)["custom"] for c, r in zip(clips, reads)]
         mean = lambda n: [float(np.median([x[n][i] for x in k])) for i in range(3)]
         style = {"look": "Custom", "lut": None, "custom": {"name": "Custom", "text": k[0]["text"], "lift": mean("lift"), "gamma": mean("gamma"), "gain": mean("gain"),
                                                            "con": float(np.median([x["con"] for x in k])), "sat": float(np.median([x["sat"] for x in k]))}}
@@ -111,8 +126,9 @@ def direct(clips: list[dict], how: str, *, conv=None, look=None, ref=None, ref_c
             if base and how in ("shared", "clip"):
                 g["tweaks"] = dict(base["tweaks"])
         if leader is c and c.get("grade"):
-            g = base
-        out.append(clean_grade(g))
+            out.append(base)
+            continue
+        out.append(dress(clean_grade(g), c, r, base if how in ("shared", "clip", "exact") else None))
 
     plain = [measure(c["px"], default_grade(c["mode"]), conv) for c in clips]
     ms = []

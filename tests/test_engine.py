@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from conftest import ROOT, make
 
-from gurt_engine import analysis, color, director, scene, video
+from gurt_engine import spatial, analysis, color, director, scene, video
 from gurt_engine.color import GradeError
 
 ramp = lambda n=400: np.repeat(np.linspace(0, 1, n, dtype=np.float32)[:, None], 3, 1)
@@ -215,7 +215,7 @@ def test_exact_copies_and_auto_differs_and_locked_is_untouched():
     clips = ride()
     clips[1].update(grade={"look": "Cold steel", "tweaks": {"exposure": 7}, "mode": "std"}, locked=True)
     r = director.direct(clips, "shared")
-    assert r["clips"][1]["grade"] == color.clean_grade(clips[1]["grade"]) and r["clips"][0]["grade"]["look"] != "Cold steel"
+    assert r["clips"][1]["grade"] == spatial.clean_grade(clips[1]["grade"]) and r["clips"][0]["grade"]["look"] != "Cold steel"
 
 
 def test_matching_a_reference_clip_pulls_the_others_toward_it():
@@ -388,7 +388,7 @@ def test_quality_levels_hold_their_bitrate_on_hard_footage(engine, tmp_path):
 def test_playback_copy_is_small_true_to_color_and_reused(engine, tmp_path):
     p = str(ROOT / "data/desert_4k.mp4")
     r = engine.do_proxy(p, 720)
-    f = engine.proxies / r["file"]
+    f = engine.storage.dir / r["file"]
     i = video.probe(f)
     a, b = video.grab(video.probe(p), 1, 640).astype(float), video.grab(i, 1, 640).astype(float)
     assert i["height"] == 720 and np.abs(a.mean((0, 1)) - b.mean((0, 1))).max() < 1 and engine.do_open(p)["proxy"]["height"] == 720
@@ -528,7 +528,7 @@ def test_camera_preview_file_is_used_for_playback(engine, tmp_path, monkeypatch)
     _low(clip, tmp_path / "LRV_20261225_161212_001.lrv")
     slow = []
     monkeypatch.setattr(video, "make_proxy", lambda *a: slow.append(a) or a[1].write_bytes(b"x"))
-    f = engine.proxies / engine.do_proxy(str(clip), 720)["file"]
+    f = engine.storage.dir / engine.do_proxy(str(clip), 720)["file"]
     assert not slow and video.probe(f)["codec"] == "h264"
     assert np.abs(video.grab(video.probe(clip), 1, 320).astype(float) - video.grab(video.probe(f), 1, 320)).mean() < 3
 

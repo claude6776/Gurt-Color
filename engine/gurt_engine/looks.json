@@ -511,5 +511,183 @@
    "overcast": 1.5
   },
   "cat": "Mood"
+ },
+ {
+  "name": "Gurt First Ride Pro",
+  "text": "Cream sky, golden light, neutral shadows. In layers you can change one by one.",
+  "lift": [
+   -0.0535,
+   -0.0268,
+   0.0842
+  ],
+  "gamma": [
+   -0.001,
+   -0.0333,
+   -0.1207
+  ],
+  "gain": [
+   1.1252,
+   0.9633,
+   0.7524
+  ],
+  "con": 1.2903,
+  "sat": 1.0523,
+  "hues": [
+   [
+    222,
+    60,
+    -20.69,
+    -0.816
+   ],
+   [
+    38,
+    28,
+    0.38,
+    0.452
+   ],
+   [
+    62,
+    24,
+    -3.06,
+    0.304
+   ],
+   [
+    105,
+    40,
+    -12.09,
+    0.378
+   ],
+   [
+    355,
+    26,
+    -0.67,
+    -0.322
+   ]
+  ],
+  "aff": {
+   "golden": 2.8,
+   "road": 1.1,
+   "dirt": 0.8
+  },
+  "cat": "Trail",
+  "layers": {
+   "detail": {
+    "detail": 25,
+    "highlights": 45,
+    "shadows": 35,
+    "noise": 35
+   },
+   "vignette": {
+    "amount": 28,
+    "x": 50,
+    "y": 50,
+    "radius": 88,
+    "feather": 65,
+    "round": 12,
+    "highlights": 45,
+    "shadows": 25
+   },
+   "masks": [
+    {
+     "kind": "ellipse",
+     "name": "Bike light",
+     "x": 0.5,
+     "y": 0.78,
+     "w": 0.62,
+     "h": 0.46,
+     "feather": 75,
+     "adj": {
+      "exposure": 11
+     }
+    },
+    {
+     "kind": "sky",
+     "name": "Sky",
+     "on": false,
+     "y": 0.5,
+     "feather": 30,
+     "adj": {
+      "exposure": -8,
+      "highlights": -12,
+      "warmth": 10
+     }
+    }
+   ]
+  },
+  "variants": {
+   "Golden hour": {
+    "text": "Late, low sun. What the look was built on.",
+    "tweaks": {},
+    "tags": [
+     "golden"
+    ]
+   },
+   "Midday": {
+    "text": "High sun and blue sky. Less gold, softer contrast.",
+    "tweaks": {
+     "strength": 62,
+     "highlights": -14,
+     "shadows": 10,
+     "warmth": -3
+    },
+    "vignette": {
+     "amount": 20
+    },
+    "tags": [
+     "bright",
+     "sky",
+     "snow"
+    ]
+   },
+   "Overcast": {
+    "text": "Flat gray light. Adds the shape the light doesn't have.",
+    "tweaks": {
+     "strength": 72,
+     "contrast": 7,
+     "warmth": 7,
+     "saturation": 5
+    },
+    "detail": {
+     "detail": 32
+    },
+    "tags": [
+     "overcast"
+    ]
+   },
+   "Forest trail": {
+    "text": "Shade and greens. Opens the shadows and keeps leaves green.",
+    "tweaks": {
+     "strength": 66,
+     "shadows": 16,
+     "exposure": 4,
+     "warmth": -2,
+     "tint": -2
+    },
+    "vignette": {
+     "amount": 18
+    },
+    "mask": {
+     "exposure": 14
+    },
+    "tags": [
+     "green"
+    ]
+   },
+   "Street": {
+    "text": "Asphalt and paint. Cleaner road, more texture.",
+    "tweaks": {
+     "strength": 84,
+     "warmth": -4,
+     "saturation": 3
+    },
+    "detail": {
+     "detail": 30,
+     "texture": 10
+    },
+    "tags": [
+     "road"
+    ]
+   }
+  }
  }
 ]

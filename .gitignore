@@ -5,3 +5,6 @@ release/
 __pycache__/
 .pytest_cache/
 *.part*
+engine/gurt_engine/*.so
+engine/gurt_engine/*.dll
+engine/gurt_engine/models/
