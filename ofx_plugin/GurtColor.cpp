@@ -229,18 +229,18 @@ inline float soft(float x, float dead) { return std::fabs(x) <= dead ? 0 : x - (
 Read analyse(const Samp &in, const Set &s, const Cube *conv) { // mirrors analysis.py for a single frame
   std::vector<V3> P(in.size()); std::vector<float> Y(in.size()), raw(in.size()); for (size_t i = 0; i < in.size(); i++) { convert(s.normal, conv, in[i].data(), P[i].data()); raw[i] = Y[i] = lum(P[i].data()); }
   std::sort(Y.begin(), Y.end()); const float lo = pct(Y, .01f), md = pct(Y, .5f), hi = pct(Y, .99f), rg = pct(Y, .95f) - pct(Y, .05f), N = P.size();
-  float sky = 0, green = 0, dirt = 0, white = 0, road = 0, warm = 0, gold = 0, lit = 0, top = 0, pale = 0; std::vector<float> greys[3]; double p4[3] = {0, 0, 0};
+  float sky = 0, green = 0, dirt = 0, white = 0, road = 0, warm = 0, gold = 0, lit = 0, top = 0, pale = 0, pave = 0, open = 0; std::vector<float> greys[3]; double p4[3] = {0, 0, 0};
   for (size_t j = 0; j < P.size(); j++) {
     const auto &c = P[j]; float y = raw[j], h, d, row = j / N; hue(c.data(), h, d); float q = d / std::max({c[0], c[1], c[2], .01f}); const bool up = row < .55f, down = row > .45f, col = q > .14f && y > .08f;
     if (up && h > 180 && h < 255 && q > .3f && y > .25f) sky++; if (col && h > 65 && h < 170) green++; if (col && h > 8 && h <= 48) { dirt++; if (y > .55f) gold++; } if (col && (h < 60 || h > 330)) warm++;
-    if (q < .16f && y > .62f) white++; if (down && q < .13f && y > .14f && y < .6f) road++; if (y > .5f) lit++; if (up && y > .72f) top++; if (q < .2f) pale++;
+    if (q < .16f && y > .62f) white++; if (down && q < .13f && y > .14f && y < .6f) road++; if (y > .5f) lit++; if (up && y > .72f) top++; if (q < .2f) pale++; if (q < .25f && y > .12f && y < .62f) pave++; if (row < .2f && y > .6f) open++;
     if (q < .22f && y > .12f && y < .92f) for (int i = 0; i < 3; i++) greys[i].push_back(c[i]);
     for (int i = 0; i < 3; i++) { double v = std::max(c[i], 1e-4f); p4[i] += v * v * v * v; }
   }
-  for (float *v : {&sky, &green, &dirt, &white, &road, &warm, &gold, &lit, &top, &pale}) *v /= N; top /= .55f;
+  for (float *v : {&sky, &green, &dirt, &white, &road, &warm, &gold, &lit, &top, &pale, &pave, &open}) *v /= N; top /= .55f; const bool outside = open / .2f > .17f;
   const bool nt = md < .16f && lo < .08f && lit < .12f; // tag order matches tools/gen_looks.py
   float t[10] = {nt ? 1.f : 0, !nt && gold > .12f ? gold * 3 : 0, !nt && white > .3f ? white * 1.6f : 0, green > .14f ? green * 2 : 0, !nt && sky > .08f ? sky * 2.6f : 0, !nt && dirt > .16f ? dirt * 1.6f : 0, !nt && rg < .42f ? .7f : 0,
-                 !nt && sky < .03f && green < .05f && top < .3f && (warm > .4f || pale > .45f) ? .8f : 0, !nt && md > .42f && rg > .4f ? .6f : 0, road > .16f ? road * 2.6f : 0};
+                 !nt && sky < .03f && green < .05f && top < .3f && !outside && (warm > .4f || pale > .45f) ? .8f : 0, !nt && md > .42f && rg > .4f ? .6f : 0, std::max(road > .16f ? road * 2.6f : 0, !nt && outside && pave > .4f ? pave * 1.3f : 0)};
   Read r; std::vector<std::pair<float, int>> v;
   for (int k = 1; k < NL; k++) { float a = !strcmp(LOOKS[k].n, "Film print") ? .3f : 0; for (int i = 0; i < 10; i++) a += t[i] * LOOKS[k].aff[i]; v.push_back({a, k}); }
   std::stable_sort(v.begin(), v.end(), [](auto &a, auto &b) { return a.first > b.first; }); for (int i = 0; i < NL - 1; i++) r.rank[i] = v[i].second;

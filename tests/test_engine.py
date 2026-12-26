@@ -566,3 +566,13 @@ def test_exports_do_not_stripe_smooth_skies(tmp_path):
     y = np.frombuffer(r.stdout[: w * h], np.uint8).reshape(h, w).astype(float)
     off = y.reshape(h // 16, 16, w // 16, 16).mean((1, 3)) - (16 + 219 * ramp[..., 0].astype(float) / 65535).reshape(h // 16, 16, w // 16, 16).mean((1, 3))
     assert off.std() < .06, off.std()  # flat bands give about .27
+
+
+def test_low_sun_asphalt_is_road_not_a_room():
+    """Numbers from a real street ride near sunset: warm-tinted grey road, a strip of bright sky, dark bike."""
+    rng, n = np.random.default_rng(4), 6000
+    row = np.arange(n) / n
+    px = np.where((row < .14)[:, None], [.78, .76, .74], np.where((rng.random(n) < .62)[:, None], [.36, .33, .30], [.05, .05, .06]))
+    px = np.clip(px + rng.normal(0, .015, (n, 3)), 0, 1).astype(np.float32)
+    r = analysis.analyse(px, "std")
+    assert "road" in r["tags"] and "indoor" not in r["tags"] and "Street chrome" in r["ranked"][:2]

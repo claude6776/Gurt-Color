@@ -1,6 +1,7 @@
 # 2.0.2
 - Faster exports: the color step now uses every CPU core
 - Smoother skies: exports now really blend the step down to 8-bit, which 2.0 meant to do and didn't
+- Recognizes real asphalt in low sun, tuned on a real street ride. It could be mistaken for indoors
 - Long clips are sampled up to 24 times instead of 8 before grading
 
 # 2.0.1

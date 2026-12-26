@@ -57,13 +57,16 @@ def analyse(px: np.ndarray, mode: str, conv=None, extra: dict | None = None, fra
     earth = col & (h > 8) & (h <= 48)
     dirt, gold, warm = f(earth), f(earth & (y > .55)), f(col & ((h < 60) | (h > 330)))
     white, road = f((s < .16) & (y > .62)), f(bottom & (s < .13) & (y > .14) & (y < .6))
+    # low sun tints asphalt, so real road is only roughly grey. A bright strip along the top means it's outside.
+    pave, open_top = f((s < .25) & (y > .12) & (y < .62)), f((row < .2) & (y > .6)) / .2
+    outside = open_top > .17
     # a dark frame is night only if its bright parts are rare points of light, not just underexposed daylight
     night = md < .16 and lo < .08 and f(y > .5) < .12
     day = 0 if night else 1
-    t = {"night": 1.0 if night else 0.0, "road": road * 2.6 if road > .16 else 0, "snow": day * (white * 1.6 if white > .3 else 0),
+    t = {"night": 1.0 if night else 0.0, "road": max(road * 2.6 if road > .16 else 0, day * pave * 1.3 if outside and pave > .4 else 0), "snow": day * (white * 1.6 if white > .3 else 0),
          "green": green * 2 if green > .14 else 0, "sky": day * (sky * 2.6 if sky > .08 else 0), "golden": day * (gold * 3 if gold > .12 else 0),
          "dirt": day * (dirt * 1.6 if dirt > .16 else 0), "overcast": day * (.7 if span < .42 else 0),
-         "indoor": .8 if day and sky < .03 and green < .05 and bright_top < .3 and (warm > .4 or f(s < .2) > .45) else 0, "bright": .6 if day and md > .42 and span > .4 else 0}
+         "indoor": .8 if day and sky < .03 and green < .05 and bright_top < .3 and not outside and (warm > .4 or f(s < .2) > .45) else 0, "bright": .6 if day and md > .42 and span > .4 else 0}
     pixel_snow, pixel_gold = t["snow"], t["golden"]
     for k, v in (extra or {}).items():
         t[k] = t.get(k, 0) + v
