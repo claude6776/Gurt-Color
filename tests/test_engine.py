@@ -564,5 +564,5 @@ def test_exports_do_not_stripe_smooth_skies(tmp_path):
     vf = seen["vf"].replace("lut3d=file=g.cube:interp=tetrahedral,", "")
     r = video._run(["-v", "error", "-i", str(tmp_path / "sky.mkv"), "-frames:v", "1", "-vf", vf, "-f", "rawvideo", "-"])
     y = np.frombuffer(r.stdout[: w * h], np.uint8).reshape(h, w).astype(float)
-    off = y.reshape(h // 16, 16, w // 16, 16).mean((1, 3)) - (16 + 219 * ramp[..., 0] / 65535).reshape(h // 16, 16, w // 16, 16).mean((1, 3))
+    off = y.reshape(h // 16, 16, w // 16, 16).mean((1, 3)) - (16 + 219 * ramp[..., 0].astype(float) / 65535).reshape(h // 16, 16, w // 16, 16).mean((1, 3))
     assert off.std() < .06, off.std()  # flat bands give about .27
