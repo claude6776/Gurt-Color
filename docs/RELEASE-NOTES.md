@@ -1,3 +1,8 @@
+# 2.0.2
+- Faster exports: the color step now uses every CPU core
+- Smoother skies: exports now really blend the step down to 8-bit, which 2.0 meant to do and didn't
+- Long clips are sampled up to 24 times instead of 8 before grading
+
 # 2.0.1
 - Long clips play within seconds by using the small preview video (LRV) the camera saves beside each clip. Keep both files together
 - Stop button while a playback copy is being made

@@ -89,10 +89,10 @@ def grab(info, t: float, width: int = 1280) -> np.ndarray:
     return np.frombuffer(r.stdout[:need], np.uint8).reshape(h, w, 3)
 
 
-def grab_many(info, n: int = 8, width: int = 640) -> list[tuple[float, np.ndarray]]:
+def grab_many(info, n: int = 0, width: int = 640) -> list[tuple[float, np.ndarray]]:
     if not info["seconds"]:
         return [(0.0, grab(info, 0, width))]
-    n = max(1, min(n, int(info["seconds"] * 2) or 1))
+    n = max(1, min(n or min(24, 8 + int(info["seconds"] / 60)), int(info["seconds"] * 2) or 1))  # a long ride needs more looks
     last = None
 
     def one(t):
@@ -191,8 +191,10 @@ def export(info, lut, out_dir, *, fmt="h265", height=0, quality="balanced", mbps
     w, h = (w, h) if still else (w // 2 * 2, h // 2 * 2)
     depth = 10 if depth == 10 and fmt == "h265" else 8
 
-    def tail(pix):  # error diffusion hides the rounding to 8 bits that would otherwise band in skies
-        return "format=rgb24" if still else f"scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd:sws_dither=ed,format={pix},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+    # FFmpeg only smooths the step down to 8 bits when it comes from 16-bit integers, not float. Don't ask for
+    # error diffusion: it isn't used for video formats, but asking still pins the conversion to one CPU core.
+    def tail(pix):
+        return "format=rgb24" if still else f"scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd,format={pix},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
     attempts = []  # (decode options, encode options, who does it, pixel format)
     if still:
         attempts.append(([], ["-frames:v", "1", "-update", "1"], "CPU", "rgb24"))
@@ -213,8 +215,8 @@ def export(info, lut, out_dir, *, fmt="h265", height=0, quality="balanced", mbps
     with tempfile.TemporaryDirectory(prefix="gurt_", ignore_cleanup_errors=True) as tmp:
         if lut is not None:
             write_cube(Path(tmp) / "g.cube", lut, "Gurt Color")  # relative name: Windows paths break FFmpeg filter syntax
-        # float + tetrahedral is FFmpeg's vectorized LUT path, over twice as fast as trilinear and within a level of it
-        grade_vf = f"scale={w}:{h}:flags={'lanczos' if (w, h) != (info['width'], info['height']) else 'bilinear'}+accurate_rnd+full_chroma_int{_matrix_in(info)},format=gbrpf32le,lut3d=file=g.cube:interp=tetrahedral,"
+        # 16-bit + tetrahedral has a vectorized path, as fast as float
+        grade_vf = f"scale={w}:{h}:flags={'lanczos' if (w, h) != (info['width'], info['height']) else 'bilinear'}+accurate_rnd+full_chroma_int{_matrix_in(info)},format=gbrp16le,lut3d=file=g.cube:interp=tetrahedral,"
         if lut is None:  # no trip through RGB
             grade_vf = f"scale={w}:{h}:flags=lanczos+accurate_rnd{_matrix_in(info)}:out_color_matrix=bt709:out_range=tv,"
         try:

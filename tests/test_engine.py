@@ -540,3 +540,29 @@ def test_a_preview_that_does_not_match_is_ignored(vf, tmp_path):
     assert video.camera_preview(video.probe(clip)) is None  # none there
     _low(clip, tmp_path / "LRV_20261225_161212_002.lrv", vf)
     assert video.camera_preview(video.probe(clip)) is None
+
+
+def test_exports_do_not_stripe_smooth_skies(tmp_path):
+    """A sky ramp worth a few 8-bit steps must come out blended, not as flat bands."""
+    w, h = 1920, 256
+    ramp = np.repeat(np.repeat(np.linspace(.50, .53, w)[None, :, None] * 65535, h, 0), 3, 2).round().astype("<u2")
+    ramp.tofile(tmp_path / "r.raw")
+    video._run(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s", f"{w}x{h}", "-r", "30", "-stream_loop", "14", "-i", str(tmp_path / "r.raw"), "-pix_fmt", "gbrp16le", "-c:v", "ffv1", str(tmp_path / "sky.mkv")])
+    seen = {}
+    real = subprocess.Popen
+
+    def spy(cmd, **k):
+        if any("lut3d" in str(c) for c in cmd):
+            seen["vf"] = cmd[cmd.index("-vf") + 1]
+        return real(cmd, **k)
+    video.subprocess.Popen, keep = spy, video.subprocess.Popen
+    try:
+        video.export(video.probe(tmp_path / "sky.mkv"), color.bake(color.clean_grade({"mode": "std", "match": 0, "tweaks": {"strength": 0}})), str(tmp_path), fmt="h264")
+    finally:
+        video.subprocess.Popen = keep
+    assert "sws_dither=ed" not in seen["vf"]  # it would run on one core
+    vf = seen["vf"].replace("lut3d=file=g.cube:interp=tetrahedral,", "")
+    r = video._run(["-v", "error", "-i", str(tmp_path / "sky.mkv"), "-frames:v", "1", "-vf", vf, "-f", "rawvideo", "-"])
+    y = np.frombuffer(r.stdout[: w * h], np.uint8).reshape(h, w).astype(float)
+    off = y.reshape(h // 16, 16, w // 16, 16).mean((1, 3)) - (16 + 219 * ramp[..., 0] / 65535).reshape(h // 16, 16, w // 16, 16).mean((1, 3))
+    assert off.std() < .06, off.std()  # flat bands give about .27

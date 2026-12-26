@@ -34,7 +34,7 @@ from .scene import load_provider, scan_safe
 SLOW = {"open", "frame", "meta", "scan", "scan_all", "direct", "reference", "list", "relink", "find_lut", "diagnostics", "proxy", "hello"}
 CLIPS_IN_MEMORY = 400  # sampled pixels only, about 150 KB each
 PROXY_LIMIT = 8e9
-ANALYSIS = 3  # raise when the sampling changes, so old cache files are ignored
+ANALYSIS = 4  # raise when the sampling changes, so old cache files are ignored
 log = logging.getLogger("gurt")
 b64 = lambda a: base64.b64encode(a.tobytes()).decode()
 
