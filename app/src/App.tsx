@@ -5,11 +5,11 @@ import ExportPanel from "./ExportPanel";
 import Grade from "./Grade";
 import Looks from "./Looks";
 import Media from "./Media";
-import { add, approve, current, edit, get, matchReference, newProject, openProject, redo, saveProject, say, set, start, styleOf, undo, useConversion, useStore } from "./store";
+import { add, approve, current, get, matchReference, newProject, openProject, redo, saveProject, say, set, shown, spread, start, styleOf, undo, useConversion, useStore } from "./store";
 import { IconButton, Sheet, typing, useSetting } from "./ui";
 import Viewer from "./Viewer";
 
-const KEYS = [["Space", "Play or pause"], ["Left / Right", "One frame. Hold Shift for one second"], ["Up / Down", "Previous or next clip"], ["B (hold)", "See the original"], ["C", "Before and after line"], ["F", "Full screen"], ["Scroll", "Zoom the picture. 0 fits it again"], ["A", "Approve this clip"], ["R", "Review the ride"], ["Ctrl Z / Ctrl Y", "Undo or redo"], ["Ctrl C / Ctrl V", "Copy a look, paste it on the selected clips"], ["Ctrl S / O / N", "Save, open or start a project"], ["Ctrl E", "Export"], ["Ctrl A", "Select every clip"]];
+const KEYS = [["Space", "Play or pause"], ["Left / Right", "One frame. Hold Shift for one second"], ["Up / Down", "Previous or next clip"], ["I / O", "Start or end a part to keep"], ["B (hold)", "See the original"], ["C", "Before and after line"], ["F", "Full screen"], ["Scroll", "Zoom the picture. 0 fits it again"], ["A", "Approve this clip"], ["R", "Review the ride"], ["Ctrl Z / Ctrl Y", "Undo or redo"], ["Ctrl C / Ctrl V", "Copy a look, paste it on the selected clips"], ["Ctrl S / O / N", "Save, open or start a project"], ["Ctrl E", "Export"], ["Ctrl A", "Select every clip"]];
 let begun = false;
 
 export default function App() {
@@ -23,8 +23,8 @@ export default function App() {
       if (typing(e) || document.querySelector(".veil")) return;
       if (mod) {
         const go = { z: e.shiftKey ? redo : undo, y: redo, s: () => saveProject(e.shiftKey), o: () => openProject(), n: () => newProject(), e: () => st.clips.length && setExporting(true), a: () => set({ picked: st.clips.map((c) => c.path) }),
-          c: () => { const g = current(st)?.grade; if (g) { set({ clipboard: styleOf(g) }); say("Look copied. Select clips and press Ctrl V."); } },
-          v: () => { const list = st.picked.length > 1 ? st.picked : [st.sel]; if (st.clipboard) { edit("Paste look", list, (c) => (c.grade ? { grade: { ...c.grade, ...st.clipboard! }, approved: false } : null)); say(`Pasted on ${list.length} clip${list.length > 1 ? "s" : ""}. Each keeps its own fixes.`); } } }[k];
+          c: () => { const g = shown(st); if (g) { set({ clipboard: styleOf(g) }); say("Look copied. Select clips and press Ctrl V."); } },
+          v: () => { const list = st.picked.length > 1 ? st.picked : [st.sel]; if (st.clipboard) { spread(st.clipboard, list, "Paste look"); say(`Pasted on ${list.length} clip${list.length > 1 ? "s" : ""}. Each keeps its own fixes.`); } } }[k];
         if (go) { e.preventDefault(); go(); } return;
       }
       if (k === "a" && st.sel) { const c = current(st)!; approve(st.picked.length > 1 ? st.picked : [st.sel], !c.approved); }

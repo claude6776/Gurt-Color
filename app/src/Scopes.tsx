@@ -1,20 +1,12 @@
 import { useEffect, useRef } from "react";
-import { Painter } from "./gl";
-import type { Frame } from "./api";
 import { useSetting } from "./ui";
 
 const KINDS = { hist: ["Histogram", "How much of the picture is dark, middle or bright. Piled against the right edge means blown out."], wave: ["Waveform", "Brightness from left to right across the picture. The top line is pure white, the bottom is pure black."],
   parade: ["RGB parade", "Red, green and blue side by side. Uneven heights in a grey area mean a color cast."], vector: ["Vectorscope", "Hue is the direction and strength is the distance from the middle. The line marks natural skin."] } as const;
 type Kind = keyof typeof KINDS;
-let probe: Painter | null = null;
-
-/** Every number comes from the graded picture on screen. Hidden scopes are never calculated. */
-export function measure(source: Frame | HTMLVideoElement, lut: { d: Float32Array; n: number }) {
-  probe ??= new Painter(document.createElement("canvas")); probe.split = 0; probe.setLut(lut.d, lut.n);
-  if (source instanceof HTMLVideoElement) probe.setVideo(source, 256); else probe.setFrame(source, 256);
-  probe.draw(); return probe.read();
-}
-function plot(kind: Kind, c: HTMLCanvasElement, { w, h, px }: { w: number; h: number; px: Uint8Array }) {
+type Pic = { w: number; h: number; px: Uint8Array };
+/** Every number comes from the finished picture on screen, masks and edges included. Hidden scopes are never calculated. */
+function plot(kind: Kind, c: HTMLCanvasElement, { w, h, px }: Pic) {
   const W = kind === "vector" ? 200 : 256, H = kind === "vector" ? 200 : 128, g = c.getContext("2d")!; c.width = W; c.height = H;
   const im = g.createImageData(W, H), d = im.data, hit = (x: number, y: number, r: number, gg: number, b: number) => { const i = (y * W + x) * 4; d[i] = Math.min(255, d[i] + r); d[i + 1] = Math.min(255, d[i + 1] + gg); d[i + 2] = Math.min(255, d[i + 2] + b); };
   for (let i = 3; i < d.length; i += 4) d[i] = 255;
@@ -33,7 +25,7 @@ function plot(kind: Kind, c: HTMLCanvasElement, { w, h, px }: { w: number; h: nu
   else for (const y of [0.5, H / 4, H / 2, (H * 3) / 4, H - 0.5]) { g.moveTo(0, y); g.lineTo(W, y); }
   g.stroke();
 }
-export default function Scopes({ grab, beat }: { grab: () => ReturnType<typeof measure> | null; beat: unknown }) {
+export default function Scopes({ grab, beat }: { grab: () => Pic | null; beat: unknown }) {
   const [on, setOn] = useSetting<string>("scopes", "hist,wave");
   const list = on.split(",").filter(Boolean) as Kind[], refs = useRef<Partial<Record<Kind, HTMLCanvasElement | null>>>({});
   useEffect(() => { if (!list.length) return; const id = requestAnimationFrame(() => { const m = grab(); if (m) for (const k of list) if (refs.current[k]) plot(k, refs.current[k]!, m); }); return () => cancelAnimationFrame(id); }, [beat, on]); // eslint-disable-line

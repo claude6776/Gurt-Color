@@ -13,13 +13,16 @@ app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND , EXCLUDE g
 protocol.registerSchemesAsPrivileged([{ scheme: "gurt-play", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
 
 const COMMANDS = new Set(["hello", "bye", "diagnostics", "list", "meta", "open", "frame", "scan", "lut", "thumbs", "reference", "scan_all", "stop_scan", "direct", "look_add", "look_change", "look_import", "look_export",
-  "project_save", "project_open", "autosave", "relink", "find_lut", "set_conversion", "clear_conversion", "export_lut", "send_resolve", "proxy", "stop_proxy", "export", "cancel"]);
+  "project_save", "project_open", "autosave", "relink", "find_lut", "set_conversion", "clear_conversion", "export_lut", "send_resolve", "proxy", "stop_proxy", "export", "cancel",
+  "cubes", "raster", "still", "apply_look", "subjects", "outline", "track", "horizon", "track_get", "scenes", "stop_job", "span", "check", "storage", "storage_set", "storage_clear", "reference_clip"]);
 const dataDir = process.env.GURT_DATA || join(app.getPath("appData"), "Gurt Color");
 let win: BrowserWindow | null = null;
 let exporting = false, leaving = false;
+let copies = join(dataDir, "cache", "proxy"); // the person can move playback copies to another drive
 const tell = (m: object) => { if (win && !win.isDestroyed()) win.webContents.send("event", m); };
 
 const engine = new Engine((m) => {
+  if (m.event === "proxy_dir") { copies = String(m.dir); return; }
   if (m.event === "export") exporting = true;
   if (m.event === "export_end" || m.event === "engine_down") exporting = false;
   tell(m);
@@ -29,7 +32,7 @@ const updater = updates(tell);
 /** Serves playback copies, and only those, with the byte ranges a video player needs to seek. */
 function playback(req: Request): Response {
   const name = basename(decodeURIComponent(new URL(req.url).pathname));
-  const file = join(dataDir, "cache", "proxy", name);
+  const file = join(copies, name);
   if (!/^[0-9a-f]{20}-\d{3,4}\.mp4$/.test(name) || !existsSync(file)) return new Response(null, { status: 404 });
   const size = statSync(file).size, m = /bytes=(\d+)-(\d*)/.exec(req.headers.get("range") ?? "");
   const from = m ? +m[1] : 0, to = m && m[2] ? Math.min(+m[2], size - 1) : size - 1;

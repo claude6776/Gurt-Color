@@ -36,7 +36,7 @@ from .spatial import clean_grade
 from .storage import Storage
 from .tracks import Tracks, summary
 
-SLOW = {"open", "frame", "meta", "scan", "scan_all", "direct", "reference", "list", "relink", "find_lut", "diagnostics", "proxy", "hello", "cubes", "raster", "subjects", "outline", "span", "check", "storage", "storage_set", "storage_clear", "still", "reference_clip"}
+SLOW = {"open", "frame", "meta", "scan", "scan_all", "direct", "reference", "list", "relink", "find_lut", "diagnostics", "proxy", "hello", "cubes", "raster", "subjects", "outline", "span", "check", "storage", "storage_set", "storage_clear", "still", "reference_clip", "apply_look"}
 HEAVY = {"scan_all", "direct", "proxy", "track", "horizon", "scenes"}
 CLIPS_IN_MEMORY = 400  # sampled pixels only, about 150 KB each
 JOBS = ("track", "horizon", "scenes")
@@ -175,6 +175,7 @@ class Engine:
                 "library": self.library.state(), "recent": self.projects.recent(), "last": self.projects.last(), "history": load_json(self.dir / "exports.json", [])[-60:]}
 
     def after_hello(self):
+        self.send({"event": "proxy_dir", "dir": str(self.storage.dir)})
         self.storage.tidy()
 
     def do_bye(self):
@@ -592,7 +593,7 @@ class Engine:
             raise GradeError("Couldn't save the LUT there. Try another folder.") from e
         return {"path": str(out), "left_out": spatial.effects(clean_grade(grade))}
 
-    def do_send_resolve(self, grade):
+    def do_send_resolve(self, grade, path=None, start=0):
         """Hand the grade to the plugin as plain numbers. Its "Load from Gurt Color" button reads this file."""
         g = clean_grade(grade)
         if g["look"] == "LUT":

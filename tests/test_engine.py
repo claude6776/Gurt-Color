@@ -497,7 +497,7 @@ def serve(tmp_path, data):
 def test_service_protocol_survives_garbage(tmp_path):
     p = serve(tmp_path, tmp_path)
     out, _ = p.communicate(b'garbage\n[]\n{"id":1,"cmd":"__init__"}\n{"id":3,"cmd":"lut","args":{"bad":1}}\n{"id":4,"cmd":"look_change","args":{"id":"zz"}}\n{"id":5,"cmd":"lut","args":{"grade":{}}}\n', timeout=60)
-    by = {o["id"]: o for o in map(json.loads, out.splitlines())}
+    by = {o["id"]: o for o in map(json.loads, out.splitlines()) if "id" in o}
     assert all("error" in by[i] for i in (None, 1, 3, 4)) and by[5]["ok"]["n"] == 33 and (tmp_path / "logs/engine.log").exists()
 
 

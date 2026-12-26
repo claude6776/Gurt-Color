@@ -10,13 +10,12 @@ from .spatial import clean_grade, default_detail, default_vignette, new_mask
 def strip(g: dict) -> dict:
     """Take away what the previous look brought. Masks the user made stay."""
     g = copy.deepcopy(g)
+    gone = {m["id"] for m in g["masks"] if m["from"] in BY_NAME or m["from"] == "reference"}
+    g["masks"] = [m for m in g["masks"] if m["id"] not in gone]
     if g.get("layers"):
-        gone = {m["id"] for m in g["masks"] if m["from"]}
-        g["masks"] = [m for m in g["masks"] if not m["from"]]
         g["detail"], g["vignette"], g["layers"] = default_detail(), default_vignette(), None
-        for m in [g["vignette"]]:
-            if m.get("follow") in gone:
-                m["follow"] = None
+    if g["vignette"].get("follow") in gone:
+        g["vignette"]["follow"] = None
     return g
 
 

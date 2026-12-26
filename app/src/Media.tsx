@@ -1,7 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { clock, pick, update } from "./api";
 import { add, approve, Clip, get, lookName, newProject, openProject, patch, relink, remove, saveProject, set, State, useStore } from "./store";
 import { diagnostics } from "./Grade";
+import Storage from "./Storage";
 import { Icon, Menu, useSetting } from "./ui";
 import type { Frame } from "./api";
 
@@ -22,7 +24,7 @@ const Item = memo(function Item({ c, on, picked, text, onPick }: { c: Clip; on: 
   const f = c.flags?.length ? c.flags.map((x) => x.text).join("\n") : "";
   return <div ref={el} role="option" aria-selected={on} className={`clip ${c.state}${picked ? " picked" : ""}`}>
     <button className="main" title={c.info ? `${c.name}\n${c.info.width}×${c.info.height}, ${c.info.fps ? c.info.fps + " fps, " : ""}${c.info.codec} ${c.info.pix}` : c.name} onClick={(e) => onPick(c, e)}>
-      <Thumb f={c.thumb} /><span><b>{c.name.replace(/\.[^.]+$/, "")}</b><small>{text}</small><small>{c.info ? [c.info.seconds ? clock(c.info.seconds) : "Still", c.info.width >= 3800 ? "4K" : `${Math.min(c.info.width, c.info.height)}p`, c.grade?.mode === "std" ? "Normal" : "I-Log"].join("  ·  ") : "\u00a0"}</small></span></button>
+      <Thumb f={c.thumb} /><span><b>{c.name.replace(/\.[^.]+$/, "")}</b><small>{text}</small><small>{c.info ? [c.info.seconds ? clock(c.info.seconds) : "Still", c.info.width >= 3800 ? "4K" : `${Math.min(c.info.width, c.info.height)}p`, c.grade?.mode === "std" ? "Normal" : "I-Log", ...(c.cuts.length ? [`${c.cuts.length + 1} scenes`] : []), ...(c.segments.length ? [`${c.segments.length} part${c.segments.length > 1 ? "s" : ""}`] : [])].join("  ·  ") : "\u00a0"}</small></span></button>
     {f && <span className="flag" title={f}><Icon n="warn" /></span>}{c.approved && <span className="flag ok" title="Approved"><Icon n="check" /></span>}
     <button className="icon fav" aria-pressed={c.favorite} aria-label={`Favorite ${c.name}`} onClick={() => patch(c.path, (x) => ({ favorite: !x.favorite }))}><Icon n="star" fill={c.favorite} /></button>
     <button className="icon x" aria-label={`Remove ${c.name}`} title="Remove from this project. The file stays where it is." onClick={() => remove([c.path])}><Icon n="close" /></button>
@@ -30,13 +32,14 @@ const Item = memo(function Item({ c, on, picked, text, onPick }: { c: Clip; on: 
 });
 
 function Status() {
-  const h = useStore((s) => s.hello), up = useStore((s) => s.up);
+  const h = useStore((s) => s.hello), up = useStore((s) => s.up), [store, setStore] = useState(false);
   const word = { checking: "checking", current: "up to date", failed: "couldn't check, try again" }[up.state] ?? "check for updates";
   return <div className="status">
     {h && !h.plugin && <small>{h.resolve ? "Resolve effect: missing. Reinstall Gurt Color." : "Resolve not found. Everything else works."}</small>}
     {up.state === "available" ? <button className="go" onClick={() => update("download")}>Update to {up.version}</button> : up.state === "downloading" ? <button disabled>Downloading {up.percent ?? 0}%</button> : up.state === "ready" ? <button className="go" onClick={() => update("install")}>Restart to update</button>
       : <button className="plain" disabled={up.state === "checking"} onClick={() => update("check")}>Version {h?.version}: {word}</button>}
     <button className="plain" title="Version, graphics encoder and Windows details. No footage or file names." onClick={diagnostics}>Copy diagnostics</button>
+    <button className="plain" title="Playback copies: how much space they use, and clearing them" onClick={() => setStore(true)}>Storage</button>{store && createPortal(<Storage onClose={() => setStore(false)} />, document.body)}
   </div>;
 }
 export default function Media() {
