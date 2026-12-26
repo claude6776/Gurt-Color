@@ -63,8 +63,23 @@ def _apply(m, p):
     return np.stack([a * p[:, 0] - b * p[:, 1] + x, b * p[:, 0] + a * p[:, 1] + y], 1).astype(np.float32)
 
 
+LOOK_W = 192
+
+
+def _feel(f):
+    """A small picture where color counts more than brightness, so shade doesn't change what a thing looks like."""
+    import cv2
+    f = cv2.resize(f, (LOOK_W, max(8, round(f.shape[0] * LOOK_W / f.shape[1]))), interpolation=cv2.INTER_AREA)
+    a = cv2.cvtColor(f.astype(np.float32) / 255, cv2.COLOR_RGB2LAB)
+    return cv2.GaussianBlur(a * np.float32([.5, 2.5, 2.5]), (0, 0), .8)
+
+
 class Follower:
     """Tracks one region with a similarity motion (move, turn, grow).
+
+    Two methods check each other. Appearance finds roughly where the thing is by color and shape, which survives hard
+    bumps. Texture points then place it exactly. A texture match that lands on something that looks different is thrown
+    out, so the mask can't slide onto the background and claim to be right.
 
     Each new frame is matched to the anchor frame, which can't drift. If the thing has changed too much for that, it is
     matched to the previous frame instead, and a fresh anchor is taken while things are going well.
@@ -85,6 +100,16 @@ class Follower:
         if len(self.pts) < 8:
             raise GradeError("There isn't enough detail inside that mask to follow it. Include an edge or some texture, or add keyframes by hand.")
         self.orb = cv2.ORB_create(1200, fastThreshold=8)
+        self.k = LOOK_W / self.w  # tracking pixels to appearance pixels
+        self.seen = [(_feel(frame), IDENTITY)]
+        d = cv2.distanceTransform(self.region.astype(np.uint8), cv2.DIST_L2, 3)
+        self.weigh = np.sqrt(d / max(d.max(), 1)).astype(np.float32)  # the middle of a mask is surely the thing, the rim may be background
+        pic, inside = self.seen[0][0], cv2.resize(self.weigh, self.seen[0][0].shape[1::-1], interpolation=cv2.INTER_AREA)
+        ring = np.clip(cv2.dilate((inside > .1).astype(np.uint8), np.ones((15, 15), np.uint8)) - (inside > .1), 0, 1).astype(bool)
+        tone = (pic * inside[..., None]).sum((0, 1))[1:] / max(float(inside.sum()), 1e-3)
+        self.stands_out = max(6.0, float(np.hypot(*(tone - (pic[ring].mean(0)[1:] if ring.any() else tone)))))  # how different its color is from what's around it
+        ys, xs = np.nonzero(self.region)
+        self.mid = (float(xs.mean()), float(ys.mean()))
         self.kp, self.des = self.orb.detectAndCompute(self.first, self.region.astype(np.uint8) * 255)
 
     def _warp(self, m, soft=False):
@@ -124,9 +149,90 @@ class Follower:
         k = np.hypot(step[0], step[1])
         return .12 < s < 8 and .75 < k < 1.33 and -.4 * self.w < c[0] < 1.4 * self.w and -.4 * self.h < c[1] < 1.6 * self.h
 
+    def _patch(self, ref, m):
+        """One remembered view, turned and sized like pose m, cut to its box. Returns picture, weights and the box corner."""
+        cv, k, (pic, pm) = self.cv, self.k, ref
+        a, b, x, y = m
+        ys, xs = np.nonzero(self.region)
+        p = _apply(m, np.float32([[xs.min(), ys.min()], [xs.max(), ys.min()], [xs.min(), ys.max()], [xs.max(), ys.max()]])) * k
+        x0, y0 = np.floor(p.min(0)).astype(int)
+        x1, y1 = np.ceil(p.max(0)).astype(int) + 1
+        size = (int(min(x1 - x0, 400)), int(min(y1 - y0, 400)))
+        w = cv.warpAffine(self.weigh, np.float32([[a * k, -b * k, x * k - x0], [b * k, a * k, y * k - y0]]), size)
+        d = m_mul(m, m_inv(pm))
+        t = cv.warpAffine(pic, np.float32([[d[0], -d[1], d[2] * k - x0], [d[1], d[0], d[3] * k - y0]]), size, borderMode=cv.BORDER_REPLICATE)
+        return t, w, x0, y0
+
+    def _score(self, f, m, first=False):
+        """How much the thing at pose m looks like what was marked, by color and shape. 1 is identical."""
+        best = 0.0
+        for ref in self.seen[:1] if first else self.seen:
+            t, w, x0, y0 = self._patch(ref, m)
+            H, W = f.shape[:2]
+            a, b, c, d = max(0, x0), max(0, y0), min(W, x0 + t.shape[1]), min(H, y0 + t.shape[0])
+            if c - a < 3 or d - b < 3:
+                continue
+            q, t, w = f[b:d, a:c], t[b - y0:d - y0, a - x0:c - x0], w[b - y0:d - y0, a - x0:c - x0, None]
+            n = float(w.sum())
+            if n < .25 * float(self.weigh.sum()) * (self.k * np.hypot(m[0], m[1])) ** 2 or n < 4:
+                continue
+            mt, mq = (t * w).sum((0, 1)) / n, (q * w).sum((0, 1)) / n
+            off = float(np.hypot(*(mt - mq)[1:])) / self.stands_out  # 1 means it's the color of the background instead
+            t, q = t - mt, q - mq
+            best = max(best, float((t * q * w).sum() / max(np.sqrt(float((t * t * w).sum()) * float((q * q * w).sum())), 1e-3)) - .5 * float(np.clip(off - .4, 0, 1)))
+        return best
+
+    def _slide(self, f, m, ref, room=None):
+        """Best place for pose m near where it is now, or anywhere when room is None. Returns pose and score."""
+        cv = self.cv
+        H, W = f.shape[:2]
+        t, w, x0, y0 = self._patch(ref, m)
+        th, tw = t.shape[:2]
+        if min(th, tw) < 4 or t.std() < .3:
+            return None, -1.0
+        X0, Y0, X1, Y1 = (-(W // 4), -(H // 3), W + W // 4, H + H // 2) if room is None else (x0 - room, y0 - room, x0 + tw + room, y0 + th + room)
+        a, b, c, d = max(0, X0), max(0, Y0), min(W, X1), min(H, Y1)
+        if c - a < 3 or d - b < 3 or X1 - X0 < tw or Y1 - Y0 < th:
+            return None, -1.0
+        pad = cv.copyMakeBorder(f[b:d, a:c], b - Y0, Y1 - d, a - X0, X1 - c, cv.BORDER_REPLICATE)
+        z = np.nan_to_num(cv.matchTemplate(pad, t, cv.TM_CCOEFF_NORMED, mask=np.repeat(w[..., None], 3, 2)), nan=0, posinf=0, neginf=0)
+        gy, gx = np.ogrid[:z.shape[0], :z.shape[1]]
+        z = np.where(z > 1.001, 0, z) - .22 * np.minimum(np.hypot(gx + X0 - x0, gy + Y0 - y0) / W, .6)  # nearer is likelier
+        j, i = np.unravel_index(int(z.argmax()), z.shape)
+        fine = lambda l, c, r: float(np.clip(.5 * (l - r) / min(l - 2 * c + r, -1e-6), -.5, .5))
+        dx = fine(z[j, i - 1], z[j, i], z[j, i + 1]) if 0 < i < z.shape[1] - 1 else 0
+        dy = fine(z[j - 1, i], z[j, i], z[j + 1, i]) if 0 < j < z.shape[0] - 1 else 0
+        return (m[0], m[1], m[2] + (i + dx + X0 - x0) / self.k, m[3] + (j + dy + Y0 - y0) / self.k), float(z[j, i])
+
+    def _look(self, f, near):
+        """Find the thing again: anywhere at its last size first, then a little bigger, smaller or turned right there."""
+        best, top, ref = None, -1.0, self.seen[0]
+        for r in self.seen[:1] + self.seen[-1:] if len(self.seen) > 1 else self.seen:
+            m, v = self._slide(f, near, r)
+            if v > top:
+                best, top, ref = m, v, r
+        if not best:
+            return None
+        for s, r in ((1.08, 0.0), (.92, 0.0), (1.0, .1), (1.0, -.1)):
+            a, b = s * np.cos(r), s * np.sin(r)
+            x, y = _apply(best, np.float32([self.mid]))[0]
+            m, v = self._slide(f, m_mul((a, b, x - a * x + b * y, y - b * x - a * y), best), ref, 5)
+            if m:  # a small patch matches easily, so sizes far from the start have to earn it
+                v += .05 * (abs(np.log(np.hypot(best[0], best[1]))) - abs(np.log(np.hypot(m[0], m[1])))) - .02
+            if v > top:
+                best, top = m, v
+        return best
+
     def step(self, frame):
-        g = _gray(frame)
+        g, f = _gray(frame), _feel(frame)
         guess = m_mul(self.v, self.m)
+        seen = self._score(f, guess)
+        spot, sure = None, 0.0
+        if seen < .86:  # it isn't simply where it was heading
+            spot = self._look(f, self.m)
+            sure = self._score(f, spot) if spot else 0.0
+            if spot and sure > seen + .03:
+                guess, self.v = spot, m_mul(spot, m_inv(self.m))
         best, conf = None, 0.0
         if len(self.anchor_pts) >= 8:  # straight to the anchor: no drift
             to = m_mul(guess, m_inv(self.anchor_m))
@@ -144,6 +250,15 @@ class Follower:
         if best is not None:
             like = self._alike(g, best)
             conf *= float(np.clip((like + .1) / .65, 0, 1))
+            now = self._score(f, best)
+            if spot and now < sure - .06:  # texture found something, but it isn't the thing
+                best = None
+            else:
+                conf = max(conf, .9 * float(np.clip((now - .45) / .4, 0, 1))) if now > .7 else conf * float(np.clip((now - .2) / .4, 0, 1))
+        if (best is None or conf < LOST) and spot and sure > .5 and self._sane(spot, IDENTITY):
+            best, conf = spot, .85 * float(np.clip((sure - .4) / .4, 0, 1))
+        if best is not None:  # whatever it was matched to, it must still resemble what the user marked
+            conf *= float(np.clip((self._score(f, best, True) - .15) / .25, 0, 1))
         if best is None or conf < LOST * .7:
             self.bad += 1
             found = self._reacquire(frame, g) if self.bad % 8 == 3 else None
@@ -160,6 +275,8 @@ class Follower:
             self.v = step if self.bad == 0 and np.hypot(step[2], step[3]) < self.w * .2 else IDENTITY
             self.m = best
             self.age += 1
+            if conf > .6 and .5 < self._score(f, best, True) < .85 and self.age % 6 == 0:  # remember how it looks in this light too
+                self.seen = [self.seen[0], *self.seen[1:][-1:], (f, best)]
             if conf > .55 and self.age > 12 and (len(self.anchor_pts) < 8 or self._stale(best)):
                 self.anchor, self.anchor_m, self.anchor_pts, self.age = g, best, self._corners(g, best), 0
         self.pts = self._corners(g, self.m)

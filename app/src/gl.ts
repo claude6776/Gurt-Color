@@ -12,7 +12,12 @@ float power(vec2 q, float n){ q = abs(q); if (n == 2.) return length(q); float M
 // Same steps as native/gurt_core.h
 const MASKS = `
 uniform sampler2D img; uniform sampler3D lut; uniform sampler2DArray ras; uniform float n, cubes, aspect; uniform vec4 mk[120]; uniform int count;
-vec3 look(vec3 c, float k){ vec3 p = (clamp(c, 0., 1.) * (n - 1.) + .5) / n; return texture(lut, vec3(p.xy, (p.z + k) / cubes)).rgb; }
+vec3 cell(ivec3 p, int k){ return texelFetch(lut, ivec3(p.xy, p.z + k * int(n)), 0).rgb; }
+vec3 look(vec3 c, float kf){ int k = int(kf); vec3 p = clamp(c, 0., 1.) * (n - 1.), b = min(floor(p), n - 2.), f = p - b; ivec3 i = ivec3(b), u, v;
+  if (f.r > f.g) { if (f.g > f.b) { u = ivec3(1,0,0); v = ivec3(1,1,0); } else if (f.r > f.b) { u = ivec3(1,0,0); v = ivec3(1,0,1); } else { u = ivec3(0,0,1); v = ivec3(1,0,1); } }
+  else { if (f.b > f.g) { u = ivec3(0,0,1); v = ivec3(0,1,1); } else if (f.b > f.r) { u = ivec3(0,1,0); v = ivec3(0,1,1); } else { u = ivec3(0,1,0); v = ivec3(1,1,0); } }
+  float x = max(f.r, max(f.g, f.b)), z = min(f.r, min(f.g, f.b)), y = f.r + f.g + f.b - x - z;
+  return cell(i, k) * (1. - x) + cell(i + u, k) * (x - y) + cell(i + v, k) * (y - z) + cell(i + 1, k) * z; }
 float weight(int i, vec2 P, vec3 s){
   vec4 a = mk[i * 5], b = mk[i * 5 + 1], c = mk[i * 5 + 2], d = mk[i * 5 + 3]; float kind = a.x, ang = b.x, w; float co = cos(ang), si = sin(ang), f = c.x;
   if (kind < 1.5) { vec2 e = P - a.yz, q = vec2(e.x * co + e.y * si, -e.x * si + e.y * co) / max(a.w, 1e-4);
@@ -56,7 +61,7 @@ export class Painter {
   private gl!: WebGL2RenderingContext;
   private img!: WebGLTexture; private lut!: WebGLTexture; private ras!: WebGLTexture; private prog: Record<string, Prog> = {}; private pool: Record<string, Target> = {};
   private f: Frame | null = null; private l: { d: Float32Array; n: number; k: number } | null = null; private r: { d: Uint8Array; w: number; h: number; k: number } | null = null;
-  private sw = 1; private sh = 1; private deep = true;
+  private sw = 1; private sh = 1; private deep = true; private fine = true; // half floats are too coarse for the variance the detail filter needs
   split = 0.5; warn = false; box: [number, number, number, number] = [0, 0, 1, 1]; ok = true; numbers: Numbers = none; tint = -1;
   onRestore = () => {};
   constructor(readonly canvas: HTMLCanvasElement) {
@@ -80,7 +85,7 @@ export class Painter {
   private init() {
     const gl = this.canvas.getContext("webgl2", { alpha: false, preserveDrawingBuffer: true, antialias: false });
     if (!gl) throw new Error("Your graphics driver doesn't support WebGL 2. Update it and restart Gurt Color.");
-    this.gl = gl; this.deep = !!gl.getExtension("EXT_color_buffer_float") || !!gl.getExtension("EXT_color_buffer_half_float"); gl.getExtension("OES_texture_float_linear");
+    this.gl = gl; const full = !!gl.getExtension("EXT_color_buffer_float"); this.deep = full || !!gl.getExtension("EXT_color_buffer_half_float"); this.fine = full && !!gl.getExtension("OES_texture_float_linear");
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
     this.img = this.tex(0, gl.TEXTURE_2D); this.lut = this.tex(1, gl.TEXTURE_3D); this.ras = this.tex(2, gl.TEXTURE_2D_ARRAY);
@@ -90,11 +95,11 @@ export class Painter {
     const gl = this.gl, t = gl.createTexture()!; gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(target, t);
     for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(target, k, gl.LINEAR); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(target, k, gl.CLAMP_TO_EDGE); return t;
   }
-  private target(name: string, w: number, h: number): Target {
+  private target(name: string, w: number, h: number, fine = false): Target {
     const gl = this.gl; let q = this.pool[name];
     if (!q || q.w !== w || q.h !== h) {
       if (q) { gl.deleteTexture(q.t); gl.deleteFramebuffer(q.f); }
-      const t = this.tex(7, gl.TEXTURE_2D); gl.texImage2D(gl.TEXTURE_2D, 0, this.deep ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, this.deep ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+      const t = this.tex(7, gl.TEXTURE_2D); gl.texImage2D(gl.TEXTURE_2D, 0, fine && this.fine ? gl.RGBA32F : this.deep ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, fine && this.fine ? gl.FLOAT : this.deep ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
       const f = gl.createFramebuffer()!; gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); q = this.pool[name] = { t, f, w, h };
     }
     return q;
@@ -133,7 +138,7 @@ export class Painter {
     const gl = this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.f : null); gl.viewport(0, 0, w, h); gl.uniform4fv(this.at(q, "box"), box); gl.uniform1f(this.at(q, "flip"), flip ? 1 : 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   private guided(name: string, pic: Target, across: number, r: number, eps: number, noise: number): { t: Target; s: number[] } {
-    const gl = this.gl, f = Math.max(1, Math.round(pic.w / across)), w = Math.ceil(pic.w / f), h = Math.ceil(pic.h / f), a = this.target(name + "a", w, h), b = this.target(name + "b", w, h);
+    const gl = this.gl, f = Math.max(1, Math.round(pic.w / across)), w = Math.ceil(pic.w / f), h = Math.ceil(pic.h / f), a = this.target(name + "a", w, h, true), b = this.target(name + "b", w, h, true);
     let q = this.use("down", DOWN); this.bind(3, pic.t); gl.uniform2f(this.at(q, "px"), 1 / pic.w, 1 / pic.h); gl.uniform1i(this.at(q, "f"), f); this.pass(q, a, w, h, false);
     const blur = () => { const z = this.use("blur", BLUR); gl.uniform1i(this.at(z, "r"), r); this.bind(3, a.t); gl.uniform2i(this.at(z, "dir"), 1, 0); this.pass(z, b, w, h, false); this.bind(3, b.t); gl.uniform2i(this.at(z, "dir"), 0, 1); this.pass(z, a, w, h, false); };
     blur(); q = this.use("coef", COEF); this.bind(3, a.t); gl.uniform1f(this.at(q, "eps"), eps); gl.uniform1f(this.at(q, "ng"), (0.006 + 0.02 * noise) ** 2); this.pass(q, b, w, h, false);

@@ -27,6 +27,7 @@ let state: State = {
 };
 const subs = new Set<() => void>();
 export const get = () => state;
+(window as any).gurtState = get; // read by the UI tests
 export function set(p: Partial<State> | ((s: State) => Partial<State>)) { state = { ...state, ...(typeof p === "function" ? p(state) : p) }; subs.forEach((f) => f()); }
 export const useStore = <T,>(f: (s: State) => T): T => useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb); }, () => f(state));
 export const current = (s: State) => s.clips.find((c) => c.path === s.sel);
