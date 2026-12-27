@@ -237,3 +237,12 @@ def test_tracking_can_start_on_the_last_frame(tmp_path):
     frames, at = ride(45); i = video.probe(write(tmp_path / "ride.mp4", frames, audio=False)); x, y = at[-1]
     tr = track.track_region(i, region(x, y, .09, .09), i["seconds"], 0, i["seconds"])
     assert (tr["c"] >= spatial.LOST).mean() > .8
+
+
+def test_a_street_at_golden_hour_is_not_a_trail():
+    """Shares measured on a real street ride: cool grey road, a third of the frame in golden trees and grass."""
+    r = np.random.default_rng(2); n = 6000; u = r.random(n)
+    px = np.select([u[:, None] < .34, u[:, None] < .55, u[:, None] < .67, u[:, None] < .85], [[.33, .35, .38], [.52, .38, .20], [.70, .74, .82], [.27, .29, .34]], [.05, .05, .06])
+    from gurt_engine import analysis
+    tags = analysis.analyse(np.clip(px + r.normal(0, .012, (n, 3)), 0, 1).astype(np.float32), "std")
+    assert tags["tags"][0] == "road" and tags["ranked"][0] != "Gurt Trail Pro", tags["tags"]

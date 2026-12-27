@@ -62,14 +62,15 @@ def analyse(px: np.ndarray, mode: str, conv=None, extra: dict | None = None, fra
     # sunlit dirt leans warm even when it's nearly white, asphalt leans blue. Hard light also means it's outside.
     mid = (y > .15) & (y < .85)
     lean = float(((c[:, 0] > c[:, 2] * 1.04) & mid & (s < .5)).sum() - ((c[:, 2] > c[:, 0] * 1.02) & mid).sum()) / max(1, int(mid.sum()))
-    trail = lean + .3 if span > .49 and lean > -.25 and f((h > 12) & (h < 55) & (s > .05) & (y > .15)) > .085 and open_top < .5 else 0.0
+    trail = lean + .3 if span > .49 and lean > -.25 and f((h > 12) & (h < 55) & (s > .05) & (y > .15)) > .085 and open_top < .5 and pave > .42 else 0.0
     outside = open_top > .17 or span > .49
+    street = not trail and outside and lean < -.22 and pave > .3  # cool grey ground under warm light is asphalt, however golden the trees are
     # a dark frame is night only if its bright parts are rare points of light, not just underexposed daylight
     night = md < .16 and lo < .08 and f(y > .5) < .12
     day = 0 if night else 1
-    t = {"night": 1.0 if night else 0.0, "road": max(road * 2.6 if road > .16 else 0, day * pave * 1.3 if outside and pave > .4 else 0) * (.35 if trail else 1), "snow": day * (white * 1.6 if white > .3 else 0),
+    t = {"night": 1.0 if night else 0.0, "road": max(road * 2.6 if road > .16 else 0, day * pave * 1.3 if outside and (pave > .4 or street) else 0) * (.35 if trail else 1), "snow": day * (white * 1.6 if white > .3 else 0),
          "green": green * 2 if green > .14 else 0, "sky": day * (sky * 2.6 if sky > .08 else 0), "golden": day * (gold * 3 if gold > .12 else 0),
-         "dirt": day * max(dirt * 1.6 if dirt > .16 else 0, min(1.0, trail * 1.6)), "overcast": day * (.7 if span < .42 else 0),
+         "dirt": day * max(dirt * (.6 if street else 1.6) if dirt > .16 else 0, min(1.0, trail * 1.6)), "overcast": day * (.7 if span < .42 else 0),
          "indoor": .8 if day and sky < .03 and green < .05 and bright_top < .3 and not outside and (warm > .4 or f(s < .2) > .45) else 0, "bright": .6 if day and md > .42 and span > .4 else 0}
     pixel_snow, pixel_gold = t["snow"], t["golden"]
     for k, v in (extra or {}).items():

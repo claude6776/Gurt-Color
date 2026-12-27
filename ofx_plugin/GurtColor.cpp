@@ -285,10 +285,11 @@ Read analyse(const Samp &in, const Set &s, const Cube *conv) { // mirrors analys
     for (int i = 0; i < 3; i++) { double v = std::max(c[i], 1e-4f); p4[i] += v * v * v * v; }
   }
   for (float *v : {&sky, &green, &dirt, &white, &road, &warm, &gold, &lit, &top, &pale, &pave, &open}) *v /= N; top /= .55f; const bool outside = open / .2f > .17f || rg > .49f; lean /= std::max(1.f, mid); sandy /= N;
-  const float trail = rg > .49f && lean > -.25f && sandy > .085f && open / .2f < .5f ? lean + .3f : 0; // sunlit dirt leans warm, asphalt leans blue
+  const float trail = rg > .49f && lean > -.25f && sandy > .085f && open / .2f < .5f && pave > .42f ? lean + .3f : 0; // sunlit dirt leans warm, asphalt leans blue
+  const bool street = trail == 0 && outside && lean < -.22f && pave > .3f;
   const bool nt = md < .16f && lo < .08f && lit < .12f; // tag order matches tools/gen_looks.py
-  float t[10] = {nt ? 1.f : 0, !nt && gold > .12f ? gold * 3 : 0, !nt && white > .3f ? white * 1.6f : 0, green > .14f ? green * 2 : 0, !nt && sky > .08f ? sky * 2.6f : 0, nt ? 0 : std::max(dirt > .16f ? dirt * 1.6f : 0, std::min(1.f, trail * 1.6f)), !nt && rg < .42f ? .7f : 0,
-                 !nt && sky < .03f && green < .05f && top < .3f && !outside && (warm > .4f || pale > .45f) ? .8f : 0, !nt && md > .42f && rg > .4f ? .6f : 0, std::max(road > .16f ? road * 2.6f : 0, !nt && outside && pave > .4f ? pave * 1.3f : 0) * (trail != 0 ? .35f : 1)};
+  float t[10] = {nt ? 1.f : 0, !nt && gold > .12f ? gold * 3 : 0, !nt && white > .3f ? white * 1.6f : 0, green > .14f ? green * 2 : 0, !nt && sky > .08f ? sky * 2.6f : 0, nt ? 0 : std::max(dirt > .16f ? dirt * (street ? .6f : 1.6f) : 0, std::min(1.f, trail * 1.6f)), !nt && rg < .42f ? .7f : 0,
+                 !nt && sky < .03f && green < .05f && top < .3f && !outside && (warm > .4f || pale > .45f) ? .8f : 0, !nt && md > .42f && rg > .4f ? .6f : 0, std::max(road > .16f ? road * 2.6f : 0, !nt && outside && (pave > .4f || street) ? pave * 1.3f : 0) * (trail != 0 ? .35f : 1)};
   Read r; std::vector<std::pair<float, int>> v;
   for (int k = 1; k < NL; k++) { float a = !strcmp(LOOKS[k].n, "Film print") ? .3f : 0; for (int i = 0; i < 10; i++) a += t[i] * LOOKS[k].aff[i]; v.push_back({a, k}); }
   std::stable_sort(v.begin(), v.end(), [](auto &a, auto &b) { return a.first > b.first; }); for (int i = 0; i < NL - 1; i++) r.rank[i] = v[i].second;
