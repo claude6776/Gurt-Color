@@ -226,3 +226,8 @@ def test_a_turned_oval_is_drawn_turned():
     g = spatial.clean_grade({"mode": "std", "masks": [m]}); p = plan.Plan(g, [], conv=None, lut_of=lambda g: None, tracks={}, curve=None, aspect=16 / 9, size=33)
     o = Renderer(1).rgb(np.full((180, 320, 3), .4, np.float32), *p.at(0))[..., 0]
     assert o[40, 160] > o[0, 0] + .05 and abs(o[90, 110] - o[0, 0]) < 1e-3
+
+
+def test_deep_shade_gets_its_own_version():
+    k = color.BY_NAME["Gurt Trail Pro"]
+    assert layers.variant_for(k, ["dirt"], .1) == "Midday dust" and layers.variant_for(k, ["dirt"], .5) == "Deep shade"

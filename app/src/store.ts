@@ -141,7 +141,7 @@ export async function gradeSelected() { // one clip: scan it and pick the best l
     const r = await call<Read & { mode: "log" | "std" }>("scan", { path: c.path, mode: c.grade!.mode });
     patch(c.path, () => ({ read: r, flags: r.flags, note: r.note }));
     const i = sceneOf(state), local = i || c.cuts.length ? (await call("span", { path: c.path, spans: [edges(c)[i]], mode: c.grade!.mode })).reads[0] : r;
-    const d = await call("apply_look", { grade: { ...gradeIn(c, i)!, balance: local.balance, match: 100, trim: { exposure: 0, warmth: 0, tint: 0 } }, name: r.ranked[0], path: c.path });
+    const d = await call("apply_look", { grade: { ...gradeIn(c, i)!, balance: local.balance, match: 100, trim: { exposure: 0, warmth: 0, tint: 0 } }, name: r.ranked[0], path: c.path, span: c.cuts.length ? edges(c)[i] : null });
     edit("Grade this clip", [c.path], (x) => ({ ...putGrade(x, i, d.grade), approved: false })); follow();
     say(r.seen.length ? `Spotted ${r.seen.join(", ")}. Picked ${r.ranked[0]}.` : `Picked ${r.ranked[0]}.`);
   });
@@ -246,7 +246,7 @@ export const useLook = (l: LookInfo, variant?: string) => attempt(async () => {
   const s = state, me = ++picking, list = s.picked.length > 1 && s.picked.includes(s.sel) ? s.picked : [s.sel], here = sceneOf(s), out = new Map<string, Grade[]>();
   for (const path of list) {
     const c = s.clips.find((x) => x.path === path); if (!c?.grade) continue;
-    out.set(path, await Promise.all(allGrades(c).map(async (g, i) => (path === s.sel && i !== here ? g : l.mine ? { ...g, ...l.style, ...(l.style.masks ? { masks: [...(g.masks ?? []).filter((m) => !m.from), ...l.style.masks] } : {}) } : (await call("apply_look", { grade: g, name: l.id, variant: variant ?? null, path })).grade))));
+    out.set(path, await Promise.all(allGrades(c).map(async (g, i) => (path === s.sel && i !== here ? g : l.mine ? { ...g, ...l.style, ...(l.style.masks ? { masks: [...(g.masks ?? []).filter((m) => !m.from), ...l.style.masks] } : {}) } : (await call("apply_look", { grade: g, name: l.id, variant: variant ?? null, path, span: c.cuts.length && !variant ? edges(c)[i] : null })).grade))));
   }
   if (me !== picking) return;
   edit(`Look: ${l.name}`, [...out.keys()], (c) => { const g = out.get(c.path)!; if (g.length !== c.cuts.length + 1) return null; return { grade: g[0], cuts: c.cuts.map((k, i) => ({ ...k, grade: g[i + 1] })), approved: false }; });

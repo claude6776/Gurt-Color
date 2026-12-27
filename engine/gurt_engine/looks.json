@@ -692,7 +692,7 @@
  },
  {
   "name": "Gurt Trail Pro",
-  "text": "Golden dirt, deep teal sky, clean whites and crisp ground. In layers you can change one by one.",
+  "text": "Warm brown dirt, deep blue sky, clean whites and crisp ground. In layers you can change one by one.",
   "lift": [
    -0.016,
    -0.016,
@@ -724,10 +724,10 @@
     -0.08
    ],
    [
-    36,
-    30,
-    -2,
-    0.7
+    41,
+    28,
+    -8,
+    0.58
    ],
    [
     96,
@@ -794,7 +794,7 @@
     "text": "High sun on pale dirt and rock. What the look was built on.",
     "tweaks": {
      "highlights": -24,
-     "shadows": 20,
+     "shadows": 26, "blacks": 12,
      "whites": 2,
      "exposure": -4
     },

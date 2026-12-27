@@ -81,7 +81,7 @@ def dress(g: dict, c: dict, r: dict, base: dict | None) -> dict:
         g.update({k: copy.deepcopy(base[k]) for k in ("detail", "vignette", "layers")})
         g["masks"] = [{**copy.deepcopy(m), "track": None, "keys": [], "t": 0.0} for m in base["masks"] if m["from"]]
     elif BY_NAME.get(g["look"], {}).get("layers"):
-        g = apply_look(g, g["look"], variant_for(BY_NAME[g["look"]], r["tags"]))
+        g = apply_look(g, g["look"], variant_for(BY_NAME[g["look"]], r["tags"], r.get("shade", 0)))
     g["masks"] += mine
     return clean_grade(g)
 

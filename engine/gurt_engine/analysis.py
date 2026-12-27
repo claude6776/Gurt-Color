@@ -130,7 +130,7 @@ def analyse(px: np.ndarray, mode: str, conv=None, extra: dict | None = None, fra
     note = (why[0][0].upper() + ", ".join(why)[1:] + ".") if why else "Already well exposed, so auto match left it alone."
     return {"balance": {"lift": lift, "gain": gain, "gamma": gamma}, "tags": tags, "ranked": ranked, "scores": {k: round(v, 4) for k, v in score.items()},
             "text": "Reads as " + ", ".join(TAG_TEXT[k] for k in tags) + "." if tags else "Balanced scene, no strong color bias.",
-            "note": note, "sure": round(sure, 2), "flags": flags, "light": "night" if night else "indoor" if "indoor" in tags else "day",
+            "shade": round(f(y < .12), 3), "note": note, "sure": round(sure, 2), "flags": flags, "light": "night" if night else "indoor" if "indoor" in tags else "day",
             "stats": {"median": round(md, 3), "low": round(lo, 3), "high": round(hi, 3), "contrast": round(span, 3), "saturation": round(float(d.mean()), 3), "burnt": round(burnt, 4), "crushed": round(crushed, 4), "swing": round(swing, 2)}}
 
 

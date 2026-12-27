@@ -19,8 +19,10 @@ def strip(g: dict) -> dict:
     return g
 
 
-def variant_for(look: dict, tags) -> str | None:
+def variant_for(look: dict, tags, shade=0.0) -> str | None:
     vs = look.get("variants") or {}
+    if shade > .3 and "Deep shade" in vs:
+        return "Deep shade"  # mostly under the trees, whatever the ground is
     for t in tags or []:
         for name, v in vs.items():
             if t in v["tags"]:

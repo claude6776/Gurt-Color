@@ -261,14 +261,15 @@ class Engine:
             self.renderer = self.renderer or Renderer(4)
             return self.renderer.rgb(frame.astype(np.float32) / 255, *p.at(t))
 
-    def do_apply_look(self, grade, name, variant=None, path=None):
+    def do_apply_look(self, grade, name, variant=None, path=None, span=None):
         """Switch look, bringing its layers. Picks the version for this light unless one is given."""
         g = clean_grade(grade)
         if name not in BY_NAME:
             raise GradeError("That look isn't there anymore.")
         if variant is None and path:
             c = self.usable(path)
-            variant = layers.variant_for(BY_NAME[name], self.read(c, g["mode"])["tags"])
+            r = self.do_span(path, [span], g["mode"])["reads"][0] if span else self.read(c, g["mode"])
+            variant = layers.variant_for(BY_NAME[name], r["tags"], r.get("shade", 0))
         return {"grade": layers.apply_look(g, name, variant), "variant": variant}
 
     # ---- subjects, tracking, scenes ----
