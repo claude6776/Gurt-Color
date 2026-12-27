@@ -269,3 +269,29 @@ def test_both_builds_of_the_renderer_agree():
         lib = C.CDLL(str(here / (name + (".dll" if sys.platform == "win32" else ".so")))); lib.gurt_new.restype = C.c_void_p; lib.gurt_free.argtypes = [C.c_void_p]; lib.gurt_rgb.argtypes = base.gurt_rgb.argtypes; lib.gurt_rgb.restype = None
         r = native.Renderer.__new__(native.Renderer); r.lib, r.c = lib, lib.gurt_new(2); out.append(r.rgb(f, *a))
     assert all(np.abs(o - out[0]).max() < 1e-4 for o in out)
+
+
+# ---- a finished base, and matching a reference ----
+def dirt(n=6000, seed=4):
+    r = np.random.default_rng(seed); u = r.random(n)[:, None]
+    return np.clip(np.select([u < .6, u < .8, u < .9], [[.62, .56, .50], [.20, .19, .18], [.45, .55, .70]], [.10, .12, .09]) * r.uniform(.7, 1.3, (n, 1)) + r.normal(0, .01, (n, 3)), 0, 1).astype(np.float32)
+
+
+def test_plants_in_a_reference_do_not_turn_the_ground_green():
+    r = np.random.default_rng(5); u = r.random(8000)[:, None]
+    ref = np.clip(np.select([u < .5, u < .9], [[.25, .42, .14], [.60, .33, .16]], [.08, .08, .08]) * r.uniform(.6, 1.4, (8000, 1)), 0, 1).astype(np.float32)
+    px, g = dirt(), color.default_grade("std"); f = reference.fit(px, ref, "std", g["balance"], tags=["dirt"])
+    g.update(look=f["look"], tweaks=f["tweaks"]); o = color.grade_pixels(color.params(spatial.clean_grade(g)), px); pale = o[:][np.all(np.abs(px / px.max(1, keepdims=True) - np.array([.62, .56, .50]) / .62) < .05, 1)]
+    m = pale.mean(0); assert m[0] > m[1] > m[2] and m[1] - (m[0] + m[2]) / 2 < .05  # still earth, not olive
+    assert f["look"] in color.BY_NAME and all(lo <= f["tweaks"][k] <= hi for k, (lo, hi, _) in color.TWEAKS.items())
+
+
+def test_matching_a_reference_gets_closer_with_sliders_only():
+    px = dirt(); g = color.default_grade("std"); goal = color.grade_pixels(color.params(spatial.clean_grade({**g, "look": "Gurt Trail Rich", "tweaks": {"saturation": 30, "contrast": 20, "warmth": 15}})), px)
+    f = reference.fit(px, goal, "std", g["balance"]); draw = lambda look, t: color.grade_pixels(color.params(spatial.clean_grade({**g, "look": look, "tweaks": t})), px)
+    assert np.abs(draw(f["look"], f["tweaks"]) - goal).mean() < .45 * np.abs(draw("Clean natural", {}) - goal).mean()
+
+
+def test_new_clips_arrive_finished_when_a_layered_look_fits(engine):
+    s = engine.start({"ranked": ["Gurt Trail Pro"], "tags": ["dirt"], "shade": .1, "balance": color.default_grade("std")["balance"]}, "std")
+    assert s["look"] == "Gurt Trail Pro" and s["masks"] and s["vignette"]["amount"] and engine.start({"ranked": ["Neon night"], "tags": ["night"], "balance": {}}, "std") is None

@@ -16,7 +16,7 @@ export const Thumb = memo(function Thumb({ f }: { f?: Frame }) {
   }, [f]);
   return <canvas ref={c} className="thumb" width={16} height={9} />;
 });
-export const status = (c: Clip, s: State) => (c.state === "failed" ? "Can't open" : c.state === "missing" ? "File moved" : c.state === "loading" ? "Reading" : c.state === "new" && !c.grade ? "Waiting" : c.approved ? `Approved, ${lookName(c.grade, s)}` : c.touched ? lookName(c.grade, s) : "Auto matched");
+export const status = (c: Clip, s: State) => (c.state === "failed" ? "Can't open" : c.state === "missing" ? "File moved" : c.state === "loading" ? "Reading" : c.state === "new" && !c.grade ? "Waiting" : c.approved ? `Approved, ${lookName(c.grade, s)}` : c.touched ? lookName(c.grade, s) : c.grade && c.grade.look !== "Clean natural" ? `Auto, ${lookName(c.grade, s)}` : "Auto matched");
 
 const Item = memo(function Item({ c, on, picked, text, onPick }: { c: Clip; on: boolean; picked: boolean; text: string; onPick: (c: Clip, e: React.MouseEvent) => void }) {
   const el = useRef<HTMLDivElement>(null);

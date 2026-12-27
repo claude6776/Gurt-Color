@@ -209,7 +209,15 @@ class Engine:
         c = self.usable(path)
         mode = detect_mode(c["px"])
         t = c["thumb"]
-        return {"info": c["info"], "mode": mode, "read": self.read(c, mode), "thumb": {"w": t.shape[1], "h": t.shape[0], "rgb": b64(t)}}
+        return {"info": c["info"], "mode": mode, "read": self.read(c, mode), "start": self.start(self.read(c, mode), mode), "thumb": {"w": t.shape[1], "h": t.shape[0], "rgb": b64(t)}}
+
+    @staticmethod
+    def start(r, mode):
+        """What a new clip looks like when it arrives: finished, when there's a layered look made for this kind of place."""
+        name = r["ranked"][0]
+        if not BY_NAME[name].get("layers"):
+            return None
+        return layers.apply_look(clean_grade({"mode": mode, "balance": r["balance"]}), name, layers.variant_for(BY_NAME[name], r["tags"], r.get("shade", 0)))
 
     def do_open(self, path, width=1280):
         r = self.do_meta(path)
@@ -455,16 +463,17 @@ class Engine:
 
     def _match(self, path, grade, t, ref):
         c, g = self.usable(path), clean_grade(grade)
-        r = reference.match(c["px"], ref.reshape(-1, 3), g["mode"], effective_balance(g), self.conv)
-        r.pop("_after")
+        tags = self.read(c, g["mode"])
+        r = reference.fit(c["px"], ref.reshape(-1, 3), g["mode"], effective_balance(g), self.conv, tags=tags["tags"], shade=tags.get("shade", 0))
+        q = layers.apply_look(g, r["look"], layers.variant_for(BY_NAME[r["look"]], tags["tags"], tags.get("shade", 0)))
+        q = clean_grade({**q, "tweaks": r["tweaks"]})
         f = video.grab(c["info"], c["info"]["seconds"] / 2 if t is None else float(t), 480).astype(np.float32) / 255
-        mine = apply_lut(self.bake(clean_grade({**{k: g[k] for k in ("mode", "balance", "match", "fix", "trim")}, "look": "Custom", "custom": r["custom"]})), f)
-        area = reference.regions(mine, ref, g["mode"], f)
+        area = {} if q["layers"] else reference.regions(apply_lut(self.bake(q), f), ref, g["mode"], f)  # a layered look has its own sky and edges
         if area.get("vignette"):
             r["notes"].append("Darkened the edges")
         if area.get("sky"):
             r["notes"].append("Adjusted the sky on its own")
-        return {**r, "regions": area}
+        return {**r, "grade": q, "regions": area}
 
     # ---- Gurt Director ----
     def do_scan_all(self, paths):
@@ -481,7 +490,7 @@ class Engine:
                 m = detect_mode(c["px"])
                 r = self.read(c, m, True)
                 t = c["thumb"]
-                msg = {"info": c["info"], "mode": m, "read": r, "thumb": {"w": t.shape[1], "h": t.shape[0], "rgb": b64(t)}}
+                msg = {"info": c["info"], "mode": m, "read": r, "start": self.start(r, m), "thumb": {"w": t.shape[1], "h": t.shape[0], "rgb": b64(t)}}
             except GradeError as e:
                 failed += 1
                 msg = {"error": str(e)}

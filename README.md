@@ -21,7 +21,7 @@ Click **Update** at the bottom left when it appears, then **Restart to update**.
 | One look for the ride | The look that suits the whole ride, then small per-clip nudges |
 | Best look per scene | Clips from the same light share a look |
 | Match the clip I'm on | Spreads that clip's look and nudges the rest toward it |
-| Match a reference | A screenshot, photo or clip sets the look. It's a close guess, not a copy |
+| Match a reference | Starts from the finished look closest to your screenshot, photo or clip, then moves the sliders toward it. It's a close guess, not a copy |
 | Copy this exact grade | Same look and sliders everywhere. Each clip keeps its own exposure and color fixes |
 
 One clip at a time works too: pick a look, move the sliders, double-click one to reset it. Drag across the picture to compare and hold **B** for the original. Press **?** for every shortcut. Select several clips with Ctrl or Shift and the sliders change all of them.
@@ -35,7 +35,7 @@ To make a mask follow something, press **Track it**. Green on the timeline means
 Open **Scenes** and press **Find scene changes** when a clip goes from sun to shade. Each scene gets its own exposure and color fixes and shares the look until you change it. **Start here** and **End here** (I and O) mark parts to keep, and export saves each part as its own file.
 
 ## Layered looks
-**Gurt First Ride Pro** (street, low sun) and **Gurt Trail Pro** (dirt) also bring masks, detail and a vignette. Pick a version for the light under the look. Everything they add can be changed or switched off. A saved LUT holds only color, so the app tells you what it leaves out.
+**Gurt First Ride Pro** (street, low sun), **Gurt Trail Pro** (dirt) and **Gurt Trail Rich** (dirt, darker and warmer) also bring masks, detail and a vignette. Pick a version for the light under the look. New clips arrive with one already on when it suits the place. Everything they add can be changed or switched off. A saved LUT holds only color, so the app tells you what it leaves out.
 
 **Projects** save the clip list, grades and approvals, never your footage. Work is also kept automatically and comes back after a crash. If clips moved, press **Find them** and choose the folder.
 

@@ -1,7 +1,7 @@
 """Reference matching: moves tone, tint and color families toward another picture, then looks at regions.
 
-It adjusts the same controls the user has, by comparing measurements rather than copying average colors. The result is a
-custom look, plus a suggested vignette and sky adjustment when the pictures differ there. It's a close guess, not a copy.
+It picks the closest finished look and moves the same sliders the user has, by comparing measurements rather than copying
+average colors. It also gives a suggested vignette and sky adjustment when the pictures differ there. It's a close guess, not a copy.
 """
 from __future__ import annotations
 
@@ -31,6 +31,88 @@ def stats(c: np.ndarray, hue_from=None) -> dict:
         k = (np.abs((h - H + 540) % 360 - 180) < w) & (d > .05) & (y > .05)
         fam.append((float(k.mean()), float(np.median(d[k])) if k.mean() > .004 else 0.0, float(np.median((h[k] - H + 540) % 360 - 180)) if k.mean() > .004 else 0.0))
     return {"q": np.quantile(y, Q), "tint": np.array(tint), "chroma": float(d.mean()), "fam": fam}
+
+
+FIT = ("exposure", "contrast", "highlights", "shadows", "whites", "blacks", "warmth", "tint", "saturation")
+ROOM = np.array([18, 26, 24, 24, 16, 18, 22, 7, 34], float)  # how far a slider may leave where the look had it
+
+
+def _want(c):
+    """Like stats, but remembers how much of the picture each measurement rests on."""
+    s = stats(c)
+    y, sat = c @ LUMA, np.ptp(c, 1) / np.maximum(c.max(1), .03)
+    o, trust = np.argsort(y, kind="stable"), []
+    for a, b in ((.02, .3), (.3, .7), (.7, .98)):
+        trust.append(clip(float((sat[o[int(a * len(o)): int(b * len(o)) + 8]] < .22).mean()) / .35, 0, 1))
+    return {**s, "trust": np.array(trust)}
+
+
+def fit(px, ref, mode, balance, conv=None, *, tags=(), shade=0.0, only=None) -> dict:
+    """Pick the finished look closest to a reference, then move its sliders the rest of the way.
+
+    Starting from a real look keeps the depth, and sliders can't invent a color cast. Plants in the reference must not
+    turn dirt green, so tint is only trusted where both pictures have true greys, and color is compared family by family.
+    """
+    from .color import BY_NAME, LOOKS, TWEAKS
+    from .layers import variant_for
+    px = px[:: max(1, len(px) // 4000)]
+    base = convert(px, mode, conv)
+    want = _want(np.clip(ref[:: max(1, len(ref) // 9000)], 0, 1))
+    plain = {k: float(v[2]) for k, v in TWEAKS.items()}
+    lo_hi = np.array([TWEAKS[k][:2] for k in FIT], float)
+
+    def out(name, t):
+        g = default_grade(mode)
+        g.update(balance=balance, look=name, tweaks=t)
+        return grade_pixels(params(g), base)
+
+    def miss(c):
+        s = _want(c)
+        e = [(s["q"] - want["q"]) * [.7, .9, 1.0, 1.0, 1.0, .9, .7]]
+        w = np.minimum(s["trust"], want["trust"])[:, None]
+        e.append(((s["tint"] - want["tint"]) * w * [.4, .4]).ravel())
+        e.append([(s["chroma"] - want["chroma"]) * 1.2])
+        for a, b in zip(s["fam"], want["fam"]):  # vivid earth against vivid earth, never earth against leaves
+            e.append([(a[1] - b[1]) * 1.1 * min(1.0, np.sqrt(min(a[0], b[0]) / .12)), np.radians(a[2] - b[2]) * .45 * min(1.0, np.sqrt(min(a[0], b[0]) / .12))])
+        return np.concatenate(e)
+
+    suit = lambda k: sum(k["aff"].get(x, 0) * w for x, w in zip(tags, (1, .3, .2))) / 5  # what the clip mostly is counts most
+    rows = []
+    for k in LOOKS:
+        if only and k["name"] != only:
+            continue
+        v = (k.get("variants") or {}).get(variant_for(k, tags, shade) or "") or {}
+        t = {**plain, **v.get("tweaks", {})}
+        r = miss(out(k["name"], t))
+        suits = suit(k)  # a look made for this ground gets the benefit of the doubt
+        rows.append([float((r ** 2).sum()) * (1 - .5 * min(1.0, suits)), k["name"], t, v])
+    rows.sort(key=lambda x: x[0])
+    before = miss(out("Clean natural", plain))
+    best = None
+    for score, name, t0, v in rows[:4]:
+        x0 = np.array([t0[k] for k in FIT])
+        a, b = np.maximum(x0 - ROOM, lo_hi[:, 0]), np.minimum(x0 + ROOM, lo_hi[:, 1])
+        f = lambda x: np.concatenate([miss(out(name, {**t0, **{k: float(q) for k, q in zip(FIT, x)}})), (x - x0) / ROOM * .055])
+        x, r, lam = x0.copy(), f(x0), 1e-2
+        for _ in range(7):
+            J = np.stack([(f(np.clip(x + 3 * (np.arange(9) == i), a, b)) - r) / 3 for i in range(9)], 1)
+            for _ in range(4):
+                A = J.T @ J
+                u = np.clip(x + np.linalg.solve(A + lam * np.diag(np.diag(A) + 1e-9), -J.T @ r), a, b)
+                q = f(u)
+                if (q ** 2).sum() < (r ** 2).sum():
+                    x, r, lam = u, q, lam * .4
+                    break
+                lam *= 5
+            else:
+                break
+        suits = suit(BY_NAME[name])
+        total = float((r ** 2).sum()) * (1 - .5 * min(1.0, suits))
+        if best is None or total < best[0]:
+            best = total, name, {**t0, **{k: float(round(q)) for k, q in zip(FIT, x)}}, r[: len(before)]
+    _, name, t, r = best
+    notes = [f"Started from {name}", *_notes(stats(out("Clean natural", plain)), want, None)]
+    return {"look": name, "tweaks": t, "notes": notes, "closer": int(round(100 * clip(1 - np.sqrt(float((r ** 2).sum()) / max(float((before ** 2).sum()), 1e-9)), 0, 1)))}
 
 
 def _look(v):

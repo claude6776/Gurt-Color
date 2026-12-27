@@ -4,7 +4,7 @@ import { Cut, isPlane, live, Mask, newMask, plainDetail, plainVignette, sceneAt,
 
 export type Clip = {
   path: string; name: string; state: "new" | "loading" | "ready" | "failed" | "missing"; error?: string; info?: Info; thumb?: Frame; mode?: "log" | "std"; read?: Read;
-  grade: Grade | null; approved: boolean; favorite: boolean; size: number; touched: boolean; stale?: boolean; note?: string; flags?: Flag[];
+  grade: Grade | null; approved: boolean; favorite: boolean; size: number; touched: boolean; plain?: boolean; stale?: boolean; note?: string; flags?: Flag[];
   cuts: Cut[]; segments: Segment[]; curve: string | null; versions: { name: string; grade: Grade }[]; qc?: (Flag & { scene: number })[]; found?: { t: number; kind: string; why: string; blend: number }[];
 };
 export type Snap = { grade: Grade | null; approved: boolean; touched: boolean; cuts: Cut[]; segments: Segment[]; curve: string | null; versions: Clip["versions"] };
@@ -118,7 +118,7 @@ export function arrived(path: string, r: any) {
   if (r.error) return patch(path, () => ({ state: "failed", error: r.error }));
   patch(path, (c) => ({
     state: "ready", error: undefined, info: r.info, size: r.info.size, mode: r.mode, read: r.read, flags: c.flags && !c.stale ? c.flags : r.read.flags, note: c.note && !c.stale ? c.note : r.read.note, thumb: r.thumb ? frame(r.thumb) : c.thumb, stale: false,
-    grade: c.grade ? (c.stale ? { ...c.grade, balance: r.read.balance } : c.grade) : starter(r),
+    grade: c.grade ? (c.stale ? { ...c.grade, balance: r.read.balance } : c.grade) : c.plain || !r.start ? starter(r) : { ...starter(r), ...r.start }, // projects from before 3.0 keep the neutral start they were made with
   }));
 }
 let loading = 0;
@@ -129,7 +129,7 @@ export function loadMeta() {
     if (!c || !state.hello) return;
     loading++;
     patch(c.path, () => ({ state: "loading" }));
-    call("meta", { path: c.path }).then((r) => arrived(c.path, r), (e) => arrived(c.path, { error: e.message })).finally(() => { loading--; loadMeta(); });
+    call("meta", { path: c.path }).then((r) => arrived(c.path, r), (e) => arrived(c.path, { error: e.message })).finally(() => { loading--; loadMeta(); follow(); });
   }
 }
 export const approve = (list: string[], on: boolean) => edit(on ? "Approve" : "Unapprove", list, (c) => (c.grade && c.approved !== on ? { approved: on, touched: c.touched } : null));
@@ -191,23 +191,22 @@ export const matchClip = (other: Clip, i = 0) => attempt(async () => {
   const c = current(state); if (!c?.grade || !other.grade) return; const [a, b] = edges(other)[i];
   matched(await call("reference_clip", { path: c.path, grade: shown(state), t: state.time, other: other.path, other_t: (a + b) / 2, other_grade: gradeIn(other, i) }), c.path);
 });
-function matched(r: { custom: any; notes: string[]; closer: number; regions: { vignette?: { amount: number }; sky?: { adj: Record<string, number>; y: number; rot: number } } }, path: string) {
+function matched(r: { grade: Grade; look: string; notes: string[]; regions: { vignette?: { amount: number }; sky?: { adj: Record<string, number> } } }, path: string) {
   const i = sceneOf(state);
   edit("Match reference", [path], (x) => {
-    const g = gradeIn(x, i)!, keep = (g.masks ?? []).filter((m) => m.from !== "reference"), sky = r.regions.sky;
-    const mask = sky && { ...newMask("sky", { name: "Sky match", feather: 30, from: "reference" }), adj: { ...newMask("sky").adj, ...sky.adj } };
-    return { ...putGrade(x, i, { ...g, look: "Custom", custom: r.custom, lut: null, layers: null, masks: mask ? [...keep, mask] : keep, vignette: { ...(g.vignette ?? plainVignette()), ...(r.regions.vignette ?? {}), on: true } }), approved: false };
+    const keep = (r.grade.masks ?? []).filter((m) => m.from !== "reference"), sky = r.regions.sky, mask = sky && { ...newMask("sky", { name: "Sky match", feather: 30, from: "reference" }), adj: { ...newMask("sky").adj, ...sky.adj } };
+    return { ...putGrade(x, i, { ...r.grade, masks: mask ? [...keep, mask] : keep, ...(r.regions.vignette ? { vignette: { ...plainVignette(), ...r.regions.vignette, on: true } } : {}) }), approved: false };
   });
-  follow(); say(`${r.notes.length ? r.notes.join(". ") + "." : "They were already close."} It's a close guess, so fine-tune it with Look strength.`);
+  follow(); say(`${r.notes.join(". ")}. Every slider it moved can be changed.`);
 }
 
 /* ---- projects ---- */
 export const data = (s: State) => ({
-  app: "gurt-color", version: 3, selected: s.sel, reference: s.reference, batch: s.batch, clips: s.clips.map((c) => ({ path: c.path, size: c.size, grade: c.touched || c.approved ? c.grade : null, approved: c.approved, favorite: c.favorite, cuts: c.cuts, segments: c.segments, curve: c.curve, versions: c.versions })),
+  app: "gurt-color", version: 3, selected: s.sel, reference: s.reference, batch: s.batch, clips: s.clips.map((c) => ({ path: c.path, size: c.size, grade: c.touched || c.approved ? c.grade : null, finished: !c.plain, approved: c.approved, favorite: c.favorite, cuts: c.cuts, segments: c.segments, curve: c.curve, versions: c.versions })),
   history: [...s.undo.slice(-60).map((u) => ({ what: u.label, clips: u.changes.length, at: new Date(u.time).toISOString() })), ...s.rows.filter((r) => r.rec).map((r) => ({ what: "Export", out: r.rec!.out, at: r.rec!.when }))],
 });
 function load(p: any, path: string | null, name: string) {
-  const clips: Clip[] = p.clips.map((c: any) => ({ ...blank(c.path), grade: c.grade, touched: !!c.grade, approved: c.approved, favorite: c.favorite, size: c.size, cuts: c.cuts ?? [], segments: c.segments ?? [], curve: c.curve ?? null, versions: c.versions ?? [], state: c.missing ? "missing" : "new" }));
+  const clips: Clip[] = p.clips.map((c: any) => ({ ...blank(c.path), plain: !c.finished, grade: c.grade, touched: !!c.grade, approved: c.approved, favorite: c.favorite, size: c.size, cuts: c.cuts ?? [], segments: c.segments ?? [], curve: c.curve ?? null, versions: c.versions ?? [], state: c.missing ? "missing" : "new" }));
   set({ clips, sel: clips.some((c) => c.path === p.selected) ? p.selected : (clips[0]?.path ?? ""), picked: [], undo: [], redo: [], view: "grade", batch: p.batch ?? null, reference: p.reference ?? null, time: 0, mask: "", tool: null, mark: null, against: { kind: "original" }, project: { path, name, dirty: false } });
   loadMeta();
 }
@@ -298,7 +297,7 @@ const tried = new Set<string>();
 /** Sky and road masks need the horizon. Find it for every clip that uses one, a clip at a time, in the background. */
 export async function follow(only?: string[]) {
   if (state.job) return;
-  const c = [current(state), ...state.clips].find((x) => x && x.state === "ready" && x.info && planes(x) && !tried.has(x.path) && (!only || only.includes(x.path)));
+  const c = [current(state), ...state.clips].find((x) => x && x.state === "ready" && x.info && planes(x) && !tried.has(x.path) && (only ? only.includes(x.path) : x.path === state.sel || x.touched)); // untouched clips wait until you open or export them
   if (!c) return;
   set({ job: { kind: "horizon", path: c.path, progress: 0 } });
   try {

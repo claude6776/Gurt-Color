@@ -13,7 +13,7 @@ import numpy as np
 from .analysis import clip
 from .color import BY_NAME, LUMA, convert, default_grade, grade_pixels, params
 from .layers import apply_look, variant_for
-from .reference import match
+from .reference import fit
 from .spatial import clean_grade
 
 LIMIT = {"exposure": 14.0, "warmth": 6.0, "tint": 4.0}
@@ -100,11 +100,13 @@ def direct(clips: list[dict], how: str, *, conv=None, look=None, ref=None, ref_c
     if base:
         style = {k: base[k] for k in ("look", "custom", "lut")}
     if how == "image":
-        # one look for the session, built from all clips after their own technical fixes
-        k = [match(c["px"], ref, c["mode"], r["balance"], conv)["custom"] for c, r in zip(clips, reads)]
-        mean = lambda n: [float(np.median([x[n][i] for x in k])) for i in range(3)]
-        style = {"look": "Custom", "lut": None, "custom": {"name": "Custom", "text": k[0]["text"], "lift": mean("lift"), "gamma": mean("gamma"), "gain": mean("gain"),
-                                                           "con": float(np.median([x["con"] for x in k])), "sat": float(np.median([x["sat"] for x in k]))}}
+        # one look for the session: every clip votes, then the winner's sliders are fitted to all of them
+        few = list(zip(clips, reads))[:: max(1, len(clips) // 8)]
+        go = lambda c, r, only=None: fit(c["px"], ref, c["mode"], r["balance"], conv, tags=r["tags"], shade=r.get("shade", 0), only=only)
+        names = [go(c, r)["look"] for c, r in few]
+        win = max(set(names), key=names.count)
+        near = [go(c, r, win)["tweaks"] for c, r in few]
+        style, sliders = {"look": win, "custom": None, "lut": None}, {k: float(np.median([t[k] for t in near])) for k in near[0]}
     leader = next((c for c in clips if c["path"] == ref_clip), None) if how == "clip" else None
     if leader and leader.get("grade"):
         base = clean_grade(leader["grade"])
@@ -129,6 +131,8 @@ def direct(clips: list[dict], how: str, *, conv=None, look=None, ref=None, ref_c
             out.append(base)
             continue
         out.append(dress(clean_grade(g), c, r, base if how in ("shared", "clip", "exact") else None))
+        if how == "image":
+            out[-1] = clean_grade({**out[-1], "tweaks": sliders})
 
     plain = [measure(c["px"], default_grade(c["mode"]), conv) for c in clips]
     ms = []

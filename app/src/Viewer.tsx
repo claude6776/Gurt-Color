@@ -5,7 +5,7 @@ import { Painter } from "./gl";
 import Overlay from "./Overlay";
 import Scopes from "./Scopes";
 import { live as liveMasks } from "./spatial";
-import { add, allGrades, Compare, current, edges, get, gradeIn, lookName, markPart, needTracks, oops, patch, relink, sceneOf, set, useStore } from "./store";
+import { add, allGrades, Compare, current, edges, follow, get, gradeIn, lookName, markPart, needTracks, oops, patch, relink, sceneOf, set, useStore } from "./store";
 import Timeline from "./Timeline";
 import { IconButton, typing, useSetting } from "./ui";
 import { onEvent } from "./api";
@@ -67,6 +67,7 @@ export default function Viewer({ onBanding }: { onBanding: (b: string) => void }
   /* live grade */
   useEffect(() => { composer.current?.forget(); c2.current?.forget(); redraw(); }, [conversion, library, redraw]);
   useEffect(() => { if (clip) needTracks([clip.curve, ...allGrades(clip).flatMap((g) => (g.masks ?? []).map((m) => m.track))]); }, [clip]);
+  useEffect(() => { if (clip?.state === "ready") follow(); }, [path, clip?.state]); // the sky mask a new clip arrived with
   useEffect(() => { if (grade && !playing) redraw(); }, [grade, clip?.cuts, clip?.curve, tracks, against, mask, panel, overlay, tool, side, compare]); // eslint-disable-line
   useEffect(() => { // another clip or a picture on the left side
     setSide(null); if (against.kind !== "clip" && against.kind !== "image") return; let on = true; const c = against.kind === "clip" ? get().clips.find((x) => x.path === against.path) : null, mid = (c?.info?.seconds ?? 0) / 2;

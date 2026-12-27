@@ -2,7 +2,9 @@
 - Areas: grade one part of the picture. Find subjects, click to trace, sky, road, ellipse, rectangle, outline or paint, each with its own sliders
 - Tracking follows a mask forward and backward by color, shape and texture. It shows where it was sure and where it lost it, and you can drag the mask back to fix a moment
 - Scenes: finds changes in light or place, and gives each scene its own grade with cuts or blends
-- Gurt First Ride Pro and Gurt Trail Pro, looks built from layers you can still change, with versions for the light
+- Gurt First Ride Pro, Gurt Trail Pro and Gurt Trail Rich, looks built from layers you can still change, with versions for the light
+- New clips arrive with a finished look when one suits the place, instead of a flat start
+- Match a reference starts from a finished look and moves the normal sliders, so it keeps depth and doesn't tint the picture
 - Midtone detail, texture, sharpen and a full vignette, with protection for highlights, shadows and noise
 - Keep only the parts you want. Export saves each part from the original, with sound
 - Compare with the original, another version, scene, clip or reference picture
