@@ -336,6 +336,7 @@ def track_region(info, region: np.ndarray, at: float, start: float, end: float, 
     """Follow the region drawn at time `at` through start..end. Returns times, motions in height units, and confidence."""
     cancel = cancel or threading.Event()
     end = min(end, info["seconds"])
+    at = max(0.0, min(at, info["seconds"] - 2.5 / (info["fps"] or 30)))  # the very end of a clip has no frame of its own
     start = max(0.0, min(start, at))
     total, done = max(end - start, .1), 0.0
     head = next(iter(stream(info, at, at + .2, TRACK_FPS, TRACK_W, cancel)), None)

@@ -44,6 +44,7 @@ type Wide<T> = T extends boolean ? boolean : T extends number ? number : string;
 export function useSetting<S extends string | number | boolean>(key: string, d: S): [Wide<S>, (v: Wide<S>) => void] {
   type T = Wide<S>;
   const [v, setV] = useState<T>(() => { try { const s = localStorage.getItem("set-" + key); return s === null ? (d as unknown as T) : JSON.parse(s); } catch { return d as unknown as T; } });
-  return [v, (x) => { setV(x); try { localStorage.setItem("set-" + key, JSON.stringify(x)); } catch {} }];
+  useEffect(() => { const f = (e: Event) => setV((e as CustomEvent).detail); addEventListener("set-" + key, f); return () => removeEventListener("set-" + key, f); }, [key]); // the same setting can be on screen twice
+  return [v, (x) => { setV(x); dispatchEvent(new CustomEvent("set-" + key, { detail: x })); try { localStorage.setItem("set-" + key, JSON.stringify(x)); } catch {} }];
 }
 export const typing = (e: Event) => (e.target as HTMLElement).matches?.("input:not([type=range]):not([type=checkbox]),select,textarea");

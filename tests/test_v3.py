@@ -231,3 +231,9 @@ def test_a_turned_oval_is_drawn_turned():
 def test_deep_shade_gets_its_own_version():
     k = color.BY_NAME["Gurt Trail Pro"]
     assert layers.variant_for(k, ["dirt"], .1) == "Midday dust" and layers.variant_for(k, ["dirt"], .5) == "Deep shade"
+
+
+def test_tracking_can_start_on_the_last_frame(tmp_path):
+    frames, at = ride(45); i = video.probe(write(tmp_path / "ride.mp4", frames, audio=False)); x, y = at[-1]
+    tr = track.track_region(i, region(x, y, .09, .09), i["seconds"], 0, i["seconds"])
+    assert (tr["c"] >= spatial.LOST).mean() > .8
