@@ -1,3 +1,19 @@
+# 3.0.0
+- Areas: grade one part of the picture. Find subjects, click to trace, sky, road, ellipse, rectangle, outline or paint, each with its own sliders
+- Tracking follows a mask forward and backward by color, shape and texture. It shows where it was sure and where it lost it, and you can drag the mask back to fix a moment
+- Scenes: finds changes in light or place, and gives each scene its own grade with cuts or blends
+- Gurt First Ride Pro and Gurt Trail Pro, looks built from layers you can still change, with versions for the light
+- Midtone detail, texture, sharpen and a full vignette, with protection for highlights, shadows and noise
+- Keep only the parts you want. Export saves each part from the original, with sound
+- Compare with the original, another version, scene, clip or reference picture
+- Reference match says what it changed, and can match another graded clip
+- Check every clip: blown highlights, odd color, stripes, lost tracking and clips that don't fit the ride
+- Playback copies are much smaller and limited to 10 GB. Change the limit, folder and age under Storage
+- The preview now draws exactly what exports, masks and all
+- Recognizes dirt trails in hard sun, which used to read as indoors
+- The Resolve effect has masks and tracking from the app, detail, vignette and a spot. Old Resolve projects look the same
+- Version 2 projects open as they are. The first save keeps a copy of the old one beside it. All 16 looks are unchanged
+
 # 2.0.2
 - Faster exports: the color step now uses every CPU core
 - Smoother skies: exports now really blend the step down to 8-bit, which 2.0 meant to do and didn't

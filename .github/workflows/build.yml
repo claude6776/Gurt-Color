@@ -1,14 +1,14 @@
 # Tests every push on Windows. On main, when app/package.json has a version with no release yet, publishes it.
 name: Build
 on:
-  push: { branches: [main, v2] }
+  push: { branches: [main, v3] }
   workflow_dispatch:
 concurrency: { group: build, cancel-in-progress: false }
 permissions: { contents: write }
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     defaults: { run: { shell: bash } }
     env: { CXX: g++, PYTHON: python }
     steps:
@@ -17,8 +17,8 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -q numpy==2.0.2 onnxruntime-directml==1.24.4 imageio-ffmpeg pytest
-      - run: g++ --version && ofx_plugin/build.sh
+      - run: pip install -q numpy==2.0.2 onnxruntime-directml==1.24.4 imageio-ffmpeg==0.8.2 opencv-python-headless==5.0.0.93 pytest
+      - run: g++ --version && ofx_plugin/build.sh && native/build.sh && python tools/get_models.py
       - run: python -m pytest -q tests
       - run: python tools/prepare_windows.py
       - run: cd app && npm ci && (test -d node_modules/electron/dist || node node_modules/electron/install.js) && npm run installer
@@ -32,6 +32,8 @@ jobs:
           powershell -Command "Start-Process -Wait -FilePath (Get-ChildItem release/GurtColor-Setup-*.exe).FullName -ArgumentList '/S'"
           test -f "/c/Program Files/Common Files/OFX/Plugins/GurtColor.ofx.bundle/Contents/Win64/GurtColor.ofx"
           node tests/ui_smoke.js "C:/Program Files/Gurt Color/Gurt Color.exe" shots
+          python tests/make_ride.py ride_test.mp4
+          node tests/ui_v3.js "C:/Program Files/Gurt Color/Gurt Color.exe" shots ride_test.mp4
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screenshots, path: shots, if-no-files-found: ignore }
