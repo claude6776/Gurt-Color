@@ -255,7 +255,7 @@ def test_video_renderer_never_writes_past_the_end_and_keeps_grey(size):
     g = spatial.clean_grade({"mode": "std", "match": 0, "tweaks": {"strength": 0}}); a = plan.Plan(g, [], conv=None, lut_of=lambda g: None, tracks={}, curve=None, aspect=w / h, size=33).at(0)
     dst = np.full(n + 64, 77, np.uint8); Renderer(2).yuv(src, dst, w, h, 1, 1, 8, 1, *a, seed=3)
     assert (dst[n:] == 77).all() and np.abs(dst[w * h:n].astype(int) - 128).max() <= 1
-    assert np.abs(dst[:w * h].astype(float) - (16 + src[:w * h] * 219 / 255)).max() < 2.1
+    assert np.abs(dst[:w * h].astype(float) - (16 + src[:w * h].astype(float) * 219 / 255)).max() < 2.1
 
 
 def test_both_builds_of_the_renderer_agree():
