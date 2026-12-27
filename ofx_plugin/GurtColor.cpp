@@ -15,8 +15,9 @@
 #endif
 #include "ofxImageEffect.h"
 #include "ofxMessage.h"
-#include "ofxMultiThread.h"
 #include "gurt_core.h"
+#include "pool.h"
+#include "wide.h"
 
 namespace {
 const char *PID = "com.gurt.GurtColor";
@@ -24,7 +25,6 @@ OfxHost *gHost;
 const OfxPropertySuiteV1 *gP;
 const OfxImageEffectSuiteV1 *gE;
 const OfxParameterSuiteV1 *gA;
-const OfxMultiThreadSuiteV1 *gT;
 const OfxMessageSuiteV1 *gM;
 
 using V3 = std::array<float, 3>;
@@ -373,8 +373,11 @@ double seconds(OfxImageEffectHandle e, OfxTime t) {
   if (fps < 1) { OfxPropertySetHandle q; if (gE->getPropertySet(e, &q) != kOfxStatOK || gP->propGetDouble(q, kOfxImageEffectPropFrameRate, 0, &fps) != kOfxStatOK || fps < 1) fps = 30; }
   if (!std::isfinite(first) || first > t || first < 0) first = 0; return (t - first) / fps;
 }
-struct Run { const std::function<void(int, int)> *f; int count; };
-void slice(unsigned i, unsigned n, void *a) { auto &r = *(Run *)a; const int x = int((long long)r.count * i / n), y = int((long long)r.count * (i + 1) / n); if (y > x) (*r.f)(x, y); }
+// Resolve gives an effect one or two threads when it asks for help, so it brings its own. Freed on unload, never by a destructor:
+// waiting for threads while Windows unloads the file would hang.
+std::mutex gPoolM; gurt::Pool *gPool = nullptr;
+void share(int count, const std::function<void(int, int)> &f) { if (!gPool) gPool = new gurt::Pool(std::max(1u, std::min(std::thread::hardware_concurrency(), 64u))); gPool->par(count, f); }
+const bool gWide = [] { __builtin_cpu_init(); return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && !getenv("GURT_NO_AVX2"); }();
 std::mutex gWorkM; std::list<std::unique_ptr<gurt::Work>> gWork;
 /** Masks, detail and vignette, through the same renderer the app's exports use. */
 void renderLocal(OfxImageEffectHandle e, OfxTime t, const Set &st, const CubeP &conv, const Local &L, const Img &s, const Img &d) {
@@ -391,21 +394,18 @@ void renderLocal(OfxImageEffectHandle e, OfxTime t, const Set &st, const CubeP &
   z.masks = (int)cubes.size() - 1; z.mask = table.data(); const size_t n = cubes[0]->d.size() / 3; luts.resize(n * 4 * cubes.size()); for (size_t c = 0; c < cubes.size(); c++) for (size_t i = 0; i < n; i++) for (int j = 0; j < 3; j++) luts[(c * n + i) * 4 + j] = cubes[c]->d[i * 3 + j]; z.lut = luts.data(); z.n = cubes[0]->n;
   const double *D = L.de, *V = L.vi; const float de[7] = {float(D[0] / 50 * 1.6), float(D[1] / 50 * 1.4), float(D[2] / 50 * 1.6), float(D[3] / 100), float(D[4] / 100), float(D[5] / 100), D[0] || D[1] || D[2] || local > 0 ? 1.f : 0.f}; std::copy_n(de, 7, z.detail);
   const double R = V[3] / 100, wide = A >= 1 ? std::pow(A, .5 + V[5] / 200) : std::pow(A, .5 - V[5] / 200); const float vg[10] = {float(V[0] / 100 * .85), float(V[1] / 100 * A + shift[0]), float(V[2] / 100 + shift[1]), float(R * wide), float(R * A / wide * .82), float(2 + V[6] / 100 * 6), float(std::max(.02, V[4] / 100)), float(V[7] / 100), float(V[8] / 100), V[0] ? 1.f : 0.f}; std::copy_n(vg, 10, z.vig);
-  unsigned cpus = 1; if (gT) gT->multiThreadNumCPUs(&cpus); cpus = std::max(1u, std::min(cpus, 64u));
-  gurt::Par par = [&](int count, const std::function<void(int, int)> &f) { Run r{&f, count}; unsigned k = std::min<unsigned>(cpus, count); if (k <= 1 || gT->multiThread(slice, k, &r) != kOfxStatOK) f(0, count); };
-  std::unique_ptr<gurt::Work> wk; { std::lock_guard<std::mutex> g(gWorkM); if (!gWork.empty()) { wk = std::move(gWork.front()); gWork.pop_front(); } } if (!wk) wk = std::make_unique<gurt::Work>();
   auto in = [&](int y, float *r, float *g, float *b) { const float *p = s.at(s.b.x1, s.b.y2 - 1 - y); for (int x = 0; x < z.w; x++, p += 4) { r[x] = px(p[0]); g[x] = px(p[1]); b[x] = px(p[2]); } };
   const bool show = L.show && L.areas && L.on; const int own = L.areas ? L.areas->n : 0;
   auto out = [&](int y, const float *R3, const float *G3, const float *B3) { for (int x = 0; x < z.w; x++) { const int X = s.b.x1 + x, Y = s.b.y2 - 1 - y; float *o = d.at(X, Y); if (!o) continue; const float *p = s.at(X, Y); o[0] = R3[x]; o[1] = G3[x]; o[2] = B3[x]; o[3] = p[3];
     if (show) { float w = 0, q[3] = {px(p[0]), px(p[1]), px(p[2])}; for (int i = 0; i < own; i++) { const float *m = z.mask + i * gurt::MASK_N; gurt::Prep r{std::cos(m[4]), std::sin(m[4]), 1 / std::max(m[3], 1e-4f), A}; w = std::max(w, gurt::weight(z, m, r, (x + .5f) / z.h, (y + .5f) / z.h, q)); } const float l = lum(o); o[0] = mix(o[0], mix(l, 1, .62f), w * .72f); o[1] = mix(o[1], mix(l, .16f, .62f), w * .72f); o[2] = mix(o[2], mix(l, .28f, .62f), w * .72f); } } };
-  gurt::render(z, *wk, false, par, in, out); std::lock_guard<std::mutex> g(gWorkM); if (gWork.size() < 4) gWork.push_back(std::move(wk));
+  std::lock_guard<std::mutex> one(gPoolM); if (gWide) return renderWide(&z, share, in, out);
+  std::unique_ptr<gurt::Work> wk; { std::lock_guard<std::mutex> g(gWorkM); if (!gWork.empty()) { wk = std::move(gWork.front()); gWork.pop_front(); } } if (!wk) wk = std::make_unique<gurt::Work>();
+  gurt::render(z, *wk, false, share, in, out); std::lock_guard<std::mutex> g(gWorkM); if (gWork.size() < 4) gWork.push_back(std::move(wk));
 }
-struct Job { const Img *s, *d; OfxRectI w; const Cube *l; OfxImageEffectHandle e; };
-void work(unsigned i, unsigned n, void *a) {
-  const Job &j = *(Job *)a; const int h = j.w.y2 - j.w.y1, y0 = j.w.y1 + int((long long)h * i / n), y1 = j.w.y1 + int((long long)h * (i + 1) / n);
+void work(const Img &from, const Img &to, const OfxRectI &w, const Cube &l, OfxImageEffectHandle e, int y0, int y1) {
   for (int y = y0; y < y1; y++) {
-    if (gE->abort(j.e)) return;
-    for (int x = j.w.x1; x < j.w.x2; x++) { float *o = j.d->at(x, y); if (!o) continue; const float *s = j.s->at(x, y); if (!s) { o[0] = o[1] = o[2] = o[3] = 0; continue; } const float al = s[3]; sample(*j.l, s[0], s[1], s[2], o); o[3] = al; }
+    if (gE->abort(e)) return;
+    for (int x = w.x1; x < w.x2; x++) { float *o = to.at(x, y); if (!o) continue; const float *s = from.at(x, y); if (!s) { o[0] = o[1] = o[2] = o[3] = 0; continue; } const float al = s[3]; sample(l, s[0], s[1], s[2], o); o[3] = al; }
   }
 }
 OfxStatus render(OfxImageEffectHandle e, OfxPropertySetHandle in) {
@@ -414,8 +414,7 @@ OfxStatus render(OfxImageEffectHandle e, OfxPropertySetHandle in) {
   Samp sm = take(s); if (Inst *i = inst(e)) { std::lock_guard<std::mutex> g(i->m); i->last = sm; } { std::lock_guard<std::mutex> g(gLastM); gLast = std::move(sm); }
   CubeP conv; Set st = read(e, t, conv); const Local lo = local(e, t); if (lo.any()) { renderLocal(e, t, st, conv, lo, s, d); return kOfxStatOK; } // otherwise exactly what version 2 did
   CubeP l = bake(st, conv);
-  Job j{&s, &d, w, l.get(), e}; unsigned n = 1; if (gT) gT->multiThreadNumCPUs(&n); n = std::max(1u, std::min(n, 64u));
-  if (n == 1 || gT->multiThread(work, n, &j) != kOfxStatOK) work(0, 1, &j);
+  std::lock_guard<std::mutex> one(gPoolM); share(std::max(0, w.y2 - w.y1), [&](int a, int b) { work(s, d, w, *l, e, w.y1 + a, w.y1 + b); });
   return kOfxStatOK;
 }
 OfxStatus changed(OfxImageEffectHandle e, OfxPropertySetHandle in) {
@@ -462,10 +461,10 @@ OfxStatus entry(const char *a, const void *h, OfxPropertySetHandle in, OfxProper
   try {
     OfxImageEffectHandle e = (OfxImageEffectHandle)h;
     if (!strcmp(a, kOfxActionLoad)) {
-      if (!gHost) return kOfxStatErrMissingHostFeature; gP = suite<OfxPropertySuiteV1>(kOfxPropertySuite); gE = suite<OfxImageEffectSuiteV1>(kOfxImageEffectSuite); gA = suite<OfxParameterSuiteV1>(kOfxParameterSuite); gT = suite<OfxMultiThreadSuiteV1>(kOfxMultiThreadSuite); gM = suite<OfxMessageSuiteV1>(kOfxMessageSuite);
+      if (!gHost) return kOfxStatErrMissingHostFeature; gP = suite<OfxPropertySuiteV1>(kOfxPropertySuite); gE = suite<OfxImageEffectSuiteV1>(kOfxImageEffectSuite); gA = suite<OfxParameterSuiteV1>(kOfxParameterSuite); gM = suite<OfxMessageSuiteV1>(kOfxMessageSuite);
       return gP && gE && gA ? kOfxStatOK : kOfxStatErrMissingHostFeature;
     }
-    if (!strcmp(a, kOfxActionUnload)) { std::lock_guard<std::mutex> g(gMx); gBaked.clear(); gFiles.clear(); return kOfxStatOK; }
+    if (!strcmp(a, kOfxActionUnload)) { { std::lock_guard<std::mutex> g(gPoolM); delete gPool; gPool = nullptr; } std::lock_guard<std::mutex> g(gMx); gBaked.clear(); gFiles.clear(); return kOfxStatOK; }
     if (!strcmp(a, kOfxActionDescribe)) return describe(e);
     if (!strcmp(a, kOfxImageEffectActionDescribeInContext)) return describeIn(e);
     if (!strcmp(a, kOfxActionCreateInstance)) { OfxPropertySetHandle p; gE->getPropertySet(e, &p); gP->propSetPointer(p, kOfxPropInstanceData, 0, new Inst); return kOfxStatOK; }
