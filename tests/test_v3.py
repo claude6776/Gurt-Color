@@ -295,3 +295,17 @@ def test_matching_a_reference_gets_closer_with_sliders_only():
 def test_new_clips_arrive_finished_when_a_layered_look_fits(engine):
     s = engine.start({"ranked": ["Gurt Trail Pro"], "tags": ["dirt"], "shade": .1, "balance": color.default_grade("std")["balance"]}, "std")
     assert s["look"] == "Gurt Trail Pro" and s["masks"] and s["vignette"]["amount"] and engine.start({"ranked": ["Neon night"], "tags": ["night"], "balance": {}}, "std") is None
+
+
+def test_a_copy_for_resolve_keeps_faint_color(tmp_path, monkeypatch):
+    """Log footage is nearly grey. Losing one or two steps of color shows up as patches once it's graded."""
+    monkeypatch.setattr(video, "HARDWARE", {"h264": [], "h265": []})
+    r = np.random.default_rng(1); h, w = 720, 1280
+    tint = cv2.resize(r.normal(0, 3, (12, 20, 3)).astype(np.float32), (w, h), interpolation=cv2.INTER_CUBIC)
+    f = np.clip(110 + tint + r.normal(0, 14, (h, w, 1)), 0, 255).astype(np.uint8)
+    src = tmp_path / "log.mkv"; (tmp_path / "f.rgb").write_bytes(f.tobytes() * 12)
+    video._run(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", "30", "-i", str(tmp_path / "f.rgb"), "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "ffv1", str(src)])
+    out = video.export(video.probe(str(src)), None, tmp_path, fmt="h264", quality="small", suffix="copy")
+    chroma = lambda p: np.frombuffer(video._run(["-v", "error", "-i", str(p), "-frames:v", "1", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"]).stdout, np.uint8)[w * h:].reshape(-1, w // 2).astype(np.float32)
+    small = lambda a: cv2.resize(a, None, fx=1 / 8, fy=1 / 8, interpolation=cv2.INTER_AREA)
+    assert np.abs(small(chroma(src)) - small(chroma(out["path"]))).max() < .8

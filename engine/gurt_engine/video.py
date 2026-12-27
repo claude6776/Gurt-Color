@@ -227,6 +227,11 @@ def export(info, lut, out_dir, *, fmt="h265", height=0, quality="balanced", mbps
         if label != "CPU":
             cpu = SOFTWARE[fmt]
             attempts.append(([], ["-c:v", cpu, *encoder_args(cpu, bits, quality), *tag], "CPU", pixel_format(cpu, depth)))
+        if lut is None and plan is None and fmt == "h264" and encoder_works("libx264"):
+            # A copy to grade later. Log footage holds very faint color, which graphics cards flatten into patches that the
+            # grade then blows up. This one is told to spend more on color, and keeps it in a smaller file.
+            rate = ["-b:v", str(bits)] if quality == "custom" else ["-crf", {"small": "18", "best": "13"}.get(quality, "16")]
+            attempts.insert(0, (["-hwaccel", "auto"], ["-c:v", "libx264", "-preset", "superfast", *rate, "-maxrate", str(bits), "-bufsize", str(bits), "-x264-params", "chroma-qp-offset=-8"], "CPU", "yuv420p"))
     if len(attempts) == 1 and not still:
         attempts.append(([], *attempts[0][1:]))  # same again without GPU decoding
     keep = whole and info["audio"] in ("aac", "mp3", "ac3", "alac")
