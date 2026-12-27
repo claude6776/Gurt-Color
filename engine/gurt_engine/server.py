@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__, layers, quality, reference, scenes, spatial, subjects, track, video
+from . import __version__, layers, quality, reference, resolve, scenes, spatial, subjects, track, video
 from .analysis import analyse, detect_mode, sample
 from .color import BY_NAME, LOOKS, TWEAKS, GradeError, apply_lut, bake, banding_risk, effective_balance, read_cube, write_cube
 from .director import direct
@@ -36,7 +36,7 @@ from .spatial import clean_grade
 from .storage import Storage
 from .tracks import Tracks, summary
 
-SLOW = {"open", "frame", "meta", "scan", "scan_all", "direct", "reference", "list", "relink", "find_lut", "diagnostics", "proxy", "hello", "cubes", "raster", "subjects", "outline", "span", "check", "storage", "storage_set", "storage_clear", "still", "reference_clip", "apply_look"}
+SLOW = {"open", "frame", "meta", "scan", "scan_all", "direct", "reference", "list", "relink", "find_lut", "diagnostics", "proxy", "hello", "cubes", "raster", "subjects", "outline", "span", "check", "storage", "storage_set", "storage_clear", "still", "reference_clip", "apply_look", "send_resolve"}
 HEAVY = {"scan_all", "direct", "proxy", "track", "horizon", "scenes"}
 CLIPS_IN_MEMORY = 400  # sampled pixels only, about 150 KB each
 JOBS = ("track", "horizon", "scenes")
@@ -593,8 +593,8 @@ class Engine:
             raise GradeError("Couldn't save the LUT there. Try another folder.") from e
         return {"path": str(out), "left_out": spatial.effects(clean_grade(grade))}
 
-    def do_send_resolve(self, grade, path=None, start=0):
-        """Hand the grade to the plugin as plain numbers. Its "Load from Gurt Color" button reads this file."""
+    def do_send_resolve(self, grade, path=None, start=0, scenes=0):
+        """Hand the grade to the plugin: plain numbers, plus a file with mask shapes and motion. Its "Load from Gurt Color" button reads both."""
         g = clean_grade(grade)
         if g["look"] == "LUT":
             raise GradeError("Looks made from a LUT can't be sent as sliders. Use Save LUT and load that in Resolve instead.")
@@ -602,11 +602,21 @@ class Engine:
         t = dict(g["tweaks"])
         for n, v in g["trim"].items():
             t[n] = min(max(t[n] + v, -50), 50)
-        rows = {"version": 2, "look": g["look"], "footage": 1 if g["mode"] == "std" else 0, **t, "balBlack": b["lift"], **dict(zip(("balRed", "balGreen", "balBlue"), b["gain"])), "balGamma": b["gamma"]}
+        info = self.usable(path)["info"] if path else {"seconds": 0, "width": 16, "height": 9}
+        areas, gone = resolve.write(self.dir / "resolve", g, info["seconds"], info["width"] / info["height"], self.tracks.for_grades([g]))
+        if g["adapt"]:
+            gone.append("light smoothing")
+        if scenes:
+            gone.append("the clip's other scenes, so split it in Resolve and send each one")
+        d, v = g["detail"], g["vignette"]
+        rows = {"version": 3, "look": g["look"], "footage": 1 if g["mode"] == "std" else 0, **t, "balBlack": b["lift"], **dict(zip(("balRed", "balGreen", "balBlue"), b["gain"])), "balGamma": b["gamma"],
+                "dDetail": d["detail"] * d["on"], "dTexture": d["texture"] * d["on"], "dSharpen": d["sharpen"] * d["on"], "dHigh": d["highlights"], "dShadow": d["shadows"], "dNoise": d["noise"],
+                "vAmount": v["amount"] * v["on"], "vX": v["x"], "vY": v["y"], "vRadius": v["radius"], "vFeather": v["feather"], "vAspect": v["aspect"], "vRound": v["round"], "vHigh": v["highlights"], "vShadow": v["shadows"],
+                "areaFile": areas, "areaStart": float(start)}
         if k:
             rows |= {f"c{part}{ch}": k[part.lower()][i] for part in ("Lift", "Gamma", "Gain") for i, ch in enumerate("RGB")} | {"cCon": k["con"], "cSat": k["sat"]}
         atomic_text(self.dir / "resolve_grade.txt", "".join(f"{a}={v:.6f}\n" if isinstance(v, float) else f"{a}={v}\n" for a, v in rows.items()))
-        return {}
+        return {"left_out": gone, "masks": bool(areas)}
 
     # ---- playback copies ----
     def _proxy_file(self, path, height):

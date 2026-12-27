@@ -174,7 +174,7 @@ def pose_at(m: dict, tr: dict | None, t: float, aspect: float):
     evenly, so correcting one moment never makes the mask jump at another.
     """
     now, conf = track_at(tr, t)
-    keys = [{"t": m["t"], "x": m["x"], "y": m["y"], "s": 1.0, "rot": 0.0}] + [k for k in m["keys"] if abs(k["t"] - m["t"]) > 5e-4]
+    keys = [{"t": m["t"], "x": m["x"], "y": m["y"], "s": 1.0, "rot": 0.0 if m["kind"] in RASTERS else m["rot"]}] + [k for k in m["keys"] if abs(k["t"] - m["t"]) > 5e-4]
     same = next((k for k in m["keys"] if abs(k["t"] - m["t"]) <= 5e-4), None)
     if same:
         keys[0] = same

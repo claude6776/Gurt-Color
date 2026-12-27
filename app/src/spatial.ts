@@ -53,7 +53,7 @@ function sampleAt(tr: Track, t: number): [number[], number] {
 export type Pose = { x: number; y: number; s: number; r: number; conf: number };
 export function poseAt(m: Mask, tr: Track | null | undefined, t: number, A: number): Pose {
   const [now, conf] = tr ? sampleAt(tr, t) : [ID as number[], 1];
-  let keys: Key[] = [{ t: m.t, x: m.x, y: m.y, s: 1, rot: 0 }, ...m.keys.filter((k) => Math.abs(k.t - m.t) > 5e-4)];
+  let keys: Key[] = [{ t: m.t, x: m.x, y: m.y, s: 1, rot: isRaster(m.kind) ? 0 : m.rot }, ...m.keys.filter((k) => Math.abs(k.t - m.t) > 5e-4)];
   const same = m.keys.find((k) => Math.abs(k.t - m.t) <= 5e-4); if (same) keys[0] = same;
   keys = keys.sort((a, b) => a.t - b.t);
   const carry = (k: Key) => {

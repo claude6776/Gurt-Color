@@ -219,3 +219,10 @@ def test_projects_carry_their_tracking(engine, tmp_path):
     engine.do_project_save(str(p), {"app": "gurt-color", "version": 3, "clips": [{"path": str(clip), "size": 1, "grade": spatial.clean_grade({"masks": [m]})}]})
     shutil.rmtree(engine.dir / "tracks", ignore_errors=True); engine.tracks = tracks.Tracks(engine.dir); engine.projects.tracks = engine.tracks
     engine.do_project_open(str(p)); assert np.allclose(engine.tracks.get(m["track"])["m"][1], [1, 0, .2, .1], atol=1e-4)
+
+
+def test_a_turned_oval_is_drawn_turned():
+    m = spatial.new_mask("ellipse"); m.update(w=.4, h=.1, rot=90, feather=5); m["adj"]["exposure"] = 30
+    g = spatial.clean_grade({"mode": "std", "masks": [m]}); p = plan.Plan(g, [], conv=None, lut_of=lambda g: None, tracks={}, curve=None, aspect=16 / 9, size=33)
+    o = Renderer(1).rgb(np.full((180, 320, 3), .4, np.float32), *p.at(0))[..., 0]
+    assert o[40, 160] > o[0, 0] + .05 and abs(o[90, 110] - o[0, 0]) < 1e-3
