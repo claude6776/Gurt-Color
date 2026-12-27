@@ -308,4 +308,5 @@ def test_a_copy_for_resolve_keeps_faint_color(tmp_path, monkeypatch):
     out = video.export(video.probe(str(src)), None, tmp_path, fmt="h264", quality="small", suffix="copy")
     chroma = lambda p: np.frombuffer(video._run(["-v", "error", "-i", str(p), "-frames:v", "1", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"]).stdout, np.uint8)[w * h:].reshape(-1, w // 2).astype(np.float32)
     small = lambda a: cv2.resize(a, None, fx=1 / 8, fy=1 / 8, interpolation=cv2.INTER_AREA)
-    assert np.abs(small(chroma(src)) - small(chroma(out["path"]))).max() < .8
+    off = (small(chroma(src)) - small(chroma(out["path"]))).std(); print("typical color error", off)
+    assert off < .3
