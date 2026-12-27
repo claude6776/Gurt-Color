@@ -246,3 +246,26 @@ def test_a_street_at_golden_hour_is_not_a_trail():
     from gurt_engine import analysis
     tags = analysis.analyse(np.clip(px + r.normal(0, .012, (n, 3)), 0, 1).astype(np.float32), "std")
     assert tags["tags"][0] == "road" and tags["ranked"][0] != "Gurt Trail Pro", tags["tags"]
+
+
+@pytest.mark.parametrize("size", [(320, 180), (322, 182), (18, 34)])
+def test_video_renderer_never_writes_past_the_end_and_keeps_grey(size):
+    """Eight pixels at a time, on widths that don't divide by eight."""
+    w, h = size; n = w * h * 3 // 2; src = np.full(n, 128, np.uint8); src[:w * h] = np.tile(np.linspace(0, 215, w).astype(np.uint8), h)  # above this the grade rolls highlights off on purpose
+    g = spatial.clean_grade({"mode": "std", "match": 0, "tweaks": {"strength": 0}}); a = plan.Plan(g, [], conv=None, lut_of=lambda g: None, tracks={}, curve=None, aspect=w / h, size=33).at(0)
+    dst = np.full(n + 64, 77, np.uint8); Renderer(2).yuv(src, dst, w, h, 1, 1, 8, 1, *a, seed=3)
+    assert (dst[n:] == 77).all() and np.abs(dst[w * h:n].astype(int) - 128).max() <= 1
+    assert np.abs(dst[:w * h].astype(float) - (16 + src[:w * h] * 219 / 255)).max() < 2.1
+
+
+def test_both_builds_of_the_renderer_agree():
+    import ctypes as C
+    from gurt_engine import native
+    here, base = Path(native.__file__).parent, native.load(); f = rng.random((90, 170, 3), np.float32); out = []
+    m = spatial.new_mask("rect"); m["adj"].update(exposure=20, detail=20)
+    a = plan.Plan(spatial.clean_grade({"mode": "std", "look": "Race day", "masks": [m], "detail": {"detail": 40, "texture": 20}, "vignette": {"amount": 40, "round": 40}}), [], conv=None, lut_of=lambda g: None, tracks={}, curve=None, aspect=17 / 9, size=33).at(0)
+    for name in ("gurt_render", "gurt_render_avx2"):
+        if "avx2" in name and not native._fast(): continue
+        lib = C.CDLL(str(here / (name + (".dll" if sys.platform == "win32" else ".so")))); lib.gurt_new.restype = C.c_void_p; lib.gurt_free.argtypes = [C.c_void_p]; lib.gurt_rgb.argtypes = base.gurt_rgb.argtypes; lib.gurt_rgb.restype = None
+        r = native.Renderer.__new__(native.Renderer); r.lib, r.c = lib, lib.gurt_new(2); out.append(r.rgb(f, *a))
+    assert all(np.abs(o - out[0]).max() < 1e-4 for o in out)

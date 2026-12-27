@@ -394,9 +394,9 @@ void renderLocal(OfxImageEffectHandle e, OfxTime t, const Set &st, const CubeP &
   unsigned cpus = 1; if (gT) gT->multiThreadNumCPUs(&cpus); cpus = std::max(1u, std::min(cpus, 64u));
   gurt::Par par = [&](int count, const std::function<void(int, int)> &f) { Run r{&f, count}; unsigned k = std::min<unsigned>(cpus, count); if (k <= 1 || gT->multiThread(slice, k, &r) != kOfxStatOK) f(0, count); };
   std::unique_ptr<gurt::Work> wk; { std::lock_guard<std::mutex> g(gWorkM); if (!gWork.empty()) { wk = std::move(gWork.front()); gWork.pop_front(); } } if (!wk) wk = std::make_unique<gurt::Work>();
-  auto in = [&](int y, float *o) { for (int x = 0; x < z.w; x++) { const float *p = s.at(s.b.x1 + x, s.b.y2 - 1 - y); for (int c = 0; c < 3; c++) o[x * 3 + c] = px(p[c]); } };
+  auto in = [&](int y, float *r, float *g, float *b) { const float *p = s.at(s.b.x1, s.b.y2 - 1 - y); for (int x = 0; x < z.w; x++, p += 4) { r[x] = px(p[0]); g[x] = px(p[1]); b[x] = px(p[2]); } };
   const bool show = L.show && L.areas && L.on; const int own = L.areas ? L.areas->n : 0;
-  auto out = [&](int y, const float *c) { for (int x = 0; x < z.w; x++) { const int X = s.b.x1 + x, Y = s.b.y2 - 1 - y; float *o = d.at(X, Y); if (!o) continue; const float *p = s.at(X, Y); for (int k = 0; k < 3; k++) o[k] = c[x * 3 + k]; o[3] = p[3];
+  auto out = [&](int y, const float *R3, const float *G3, const float *B3) { for (int x = 0; x < z.w; x++) { const int X = s.b.x1 + x, Y = s.b.y2 - 1 - y; float *o = d.at(X, Y); if (!o) continue; const float *p = s.at(X, Y); o[0] = R3[x]; o[1] = G3[x]; o[2] = B3[x]; o[3] = p[3];
     if (show) { float w = 0, q[3] = {px(p[0]), px(p[1]), px(p[2])}; for (int i = 0; i < own; i++) { const float *m = z.mask + i * gurt::MASK_N; gurt::Prep r{std::cos(m[4]), std::sin(m[4]), 1 / std::max(m[3], 1e-4f), A}; w = std::max(w, gurt::weight(z, m, r, (x + .5f) / z.h, (y + .5f) / z.h, q)); } const float l = lum(o); o[0] = mix(o[0], mix(l, 1, .62f), w * .72f); o[1] = mix(o[1], mix(l, .16f, .62f), w * .72f); o[2] = mix(o[2], mix(l, .28f, .62f), w * .72f); } } };
   gurt::render(z, *wk, false, par, in, out); std::lock_guard<std::mutex> g(gWorkM); if (gWork.size() < 4) gWork.push_back(std::move(wk));
 }

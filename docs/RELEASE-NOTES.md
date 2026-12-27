@@ -9,6 +9,7 @@
 - Reference match says what it changed, and can match another graded clip
 - Check every clip: blown highlights, odd color, stripes, lost tracking and clips that don't fit the ride
 - Playback copies are much smaller and limited to 10 GB. Change the limit, folder and age under Storage
+- Faster color step for exports and the Resolve effect
 - The preview now draws exactly what exports, masks and all
 - Recognizes dirt trails in hard sun, which used to read as indoors
 - The Resolve effect has masks and tracking from the app, detail, vignette and a spot. Old Resolve projects look the same

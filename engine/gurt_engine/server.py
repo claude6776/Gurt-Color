@@ -716,10 +716,18 @@ class Engine:
                 if q["raw"] and info["image"]:
                     raise GradeError("Stills already open in Resolve.")
                 plan = None if q["raw"] else self._plan(info, q["grade"], q["cuts"], q["curve"])
-                plan = None if plan is None or plan.simple else plan
+                simple = plan is not None and plan.simple
+                plan = None if info["image"] and simple else plan
                 name = ("for Resolve" if q["raw"] else "graded") + (f" {q['part']}" if q["part"] else "")
-                r = video.export(info, None if q["raw"] or plan else self.bake(q["grade"]), q["out"], suffix=name, plan=plan, span=q["span"], progress=progress, cancel=q["cancel"],
-                                 **{k: q[k] for k in ("fmt", "height", "quality", "mbps", "depth")})
+                go = lambda plan: video.export(info, None if q["raw"] or plan else self.bake(q["grade"]), q["out"], suffix=name, plan=plan, span=q["span"], progress=progress, cancel=q["cancel"],
+                                               **{k: q[k] for k in ("fmt", "height", "quality", "mbps", "depth")})
+                try:
+                    r = go(plan)
+                except GradeError as e:
+                    if not (plan and simple) or "full" in str(e):
+                        raise
+                    log.warning("new renderer failed, using FFmpeg for the color: %s", e)  # a single LUT doesn't need it
+                    last[0], r = 0.0, go(None)
                 spent = time.time() - began
                 done, state = done + 1, "done"
                 rec = {"out": r["path"], "name": info["name"], "look": q["look"], "encoder": r["encoder"], "bytes": r["bytes"], "seconds": round(spent, 1), "speed": round(((q["span"][1] - q["span"][0]) if q["span"] else info["seconds"]) / max(spent, .01), 2), "effects": self._effects(q), "when": time.strftime("%Y-%m-%d %H:%M"), "note": r["note"]}

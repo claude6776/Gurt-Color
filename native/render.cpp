@@ -18,38 +18,50 @@ struct Pool {
   explicit Pool(int n) { for (int i = 1; i < n; i++) t.emplace_back([this] { unsigned seen = 0; for (;;) { { std::unique_lock<std::mutex> l(m); go.wait(l, [&] { return quit || gen != seen; }); if (quit) return; seen = gen; } run(); { std::lock_guard<std::mutex> l(m); if (!--busy) done.notify_one(); } } }); }
   ~Pool() { { std::lock_guard<std::mutex> l(m); quit = true; } go.notify_all(); for (auto &x : t) x.join(); }
   void run() { for (int i; (i = next.fetch_add(step)) < count;) (*f)(i, std::min(count, i + step)); }
-  void par(int n, const std::function<void(int, int)> &fn) { f = &fn; count = n; step = std::max(1, n / (int(t.size() + 1) * 4)); next = 0; { std::lock_guard<std::mutex> l(m); busy = (int)t.size(); gen++; } go.notify_all(); run(); std::unique_lock<std::mutex> l(m); done.wait(l, [&] { return !busy; }); }
+  void par(int n, const std::function<void(int, int)> &fn) { f = &fn; count = n; step = (std::max(1, n / (int(t.size() + 1) * 4)) + 1) / 2 * 2; next = 0; { std::lock_guard<std::mutex> l(m); busy = (int)t.size(); gen++; } go.notify_all(); run(); std::unique_lock<std::mutex> l(m); done.wait(l, [&] { return !busy; }); }
 };
-struct Ctx { Pool pool; Work work; std::vector<float> chroma; explicit Ctx(int n) : pool(n) {} };
+struct Ctx { Pool pool; Work work; explicit Ctx(int n) : pool(n) {} };
 Scene scene(int w, int h, const float *lut, int n, const float *mask, int masks, const float *ras, int rw, int rh, const float *detail, const float *vig) {
   Scene s; s.w = w; s.h = h; s.n = n; s.lut = lut; s.mask = mask; s.masks = std::min(masks, (int)MAX_MASKS); s.raster = ras; s.rw = rw; s.rh = rh; memcpy(s.detail, detail, sizeof s.detail); memcpy(s.vig, vig, sizeof s.vig); return s;
 }
-inline uint32_t mixh(uint32_t x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; return x ^ (x >> 16); }
+GI U mixh(U x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; return x ^ (x >> 16); }
 // a different, repeatable dot pattern on every frame, so smooth skies don't turn into stripes
-inline float noise(int x, int y, uint32_t seed) { uint32_t h = mixh(x * 374761393u + y * 668265263u + seed); return (int)(h & 0xffff) / 65536.f - (int)(h >> 16) / 65536.f; }
+GI V noise(int x, int y, uint32_t seed) { const U h = mixh((U{0, 1, 2, 3, 4, 5, 6, 7} + (uint32_t)x) * 374761393u + ((uint32_t)y * 668265263u + seed)); return toFloat((I)(h & 0xffff) - (I)(h >> 16)) * (1 / 65536.f); }
 }
 API int gurt_version() { return 3; }
 API void *gurt_new(int threads) { return new Ctx(std::max(1, std::min(threads, 64))); }
 API void gurt_free(void *c) { delete (Ctx *)c; }
 API void gurt_rgb(void *c, const float *in, float *out, int w, int h, const float *lut, int n, const float *mask, int masks, const float *ras, int rw, int rh, const float *detail, const float *vig, int tri) {
   Ctx &x = *(Ctx *)c; Scene s = scene(w, h, lut, n, mask, masks, ras, rw, rh, detail, vig);
-  render(s, x.work, tri, [&](int k, const std::function<void(int, int)> &f) { x.pool.par(k, f); }, [&](int y, float *r) { memcpy(r, in + (size_t)y * w * 3, sizeof(float) * 3 * w); }, [&](int y, const float *r) { memcpy(out + (size_t)y * w * 3, r, sizeof(float) * 3 * w); });
+  render(s, x.work, tri, [&](int k, const std::function<void(int, int)> &f) { x.pool.par(k, f); }, [&](int y, float *r, float *g, float *b) { const float *p = in + (size_t)y * w * 3; for (int i = 0; i < w; i++, p += 3) { r[i] = p[0]; g[i] = p[1]; b[i] = p[2]; } },
+         [&](int y, const float *r, const float *g, const float *b) { float *p = out + (size_t)y * w * 3; for (int i = 0; i < w; i++, p += 3) { p[0] = r[i]; p[1] = g[i]; p[2] = b[i]; } });
 }
 // in: full-range Rec.709 planar YUV. inBytes 1 (8-bit) or 2 (16-bit), sub 1 = 4:2:0, 0 = 4:4:4
 // out: video-range Rec.709 planar YUV, outBits 8 or 10, outSub 1 = 4:2:0, 0 = 4:4:4
 API void gurt_yuv(void *c, const uint8_t *in, uint8_t *out, int w, int h, int inBytes, int inSub, int outBits, int outSub, const float *lut, int n, const float *mask, int masks, const float *ras, int rw, int rh, const float *detail, const float *vig, unsigned seed) {
   Ctx &x = *(Ctx *)c; Scene s = scene(w, h, lut, n, mask, masks, ras, rw, rh, detail, vig); const int cw = inSub ? (w + 1) / 2 : w, ch = inSub ? (h + 1) / 2 : h; const size_t Y = (size_t)w * h, C = (size_t)cw * ch; const float sc = inBytes == 1 ? 1 / 255.f : 1 / 65535.f, mid = inBytes == 1 ? 128 / 255.f : 32768 / 65535.f;
-  auto get = [&](size_t i) { return inBytes == 1 ? in[i] * sc : ((const uint16_t *)in)[i] * sc; };
-  const int ow = outSub ? (w + 1) / 2 : w, oh = outSub ? (h + 1) / 2 : h; const size_t OC = (size_t)ow * oh; const float q = float(1 << (outBits - 8)); const int top = (1 << outBits) - 1; const bool wide = outBits > 8;
-  auto put = [&](size_t i, float v, float d) { int k = std::max(0, std::min(top, (int)std::floor(v * q + .5f + d * .5f))); if (wide) ((uint16_t *)out)[i] = (uint16_t)k; else out[i] = (uint8_t)k; };
-  x.chroma.resize(Y * 2); float *cb = x.chroma.data(); auto par = [&](int k, const std::function<void(int, int)> &f) { x.pool.par(k, f); };
-  render(s, x.work, false, par, [&](int y, float *r) {
-    // chroma sits level with every other column and halfway between two rows
-    int j0 = y, j1 = y; float fy = 0; if (inSub) { float v = (y + .5f) / 2 - .5f; int j = (int)std::floor(v); fy = v - j; j0 = std::max(0, j); j1 = std::min(ch - 1, j + 1); }
-    for (int i = 0; i < w; i++) { float u, v; if (inSub) { int a = i / 2, b = i & 1 ? std::min(cw - 1, a + 1) : a; auto C2 = [&](size_t base) { return ((get(base + (size_t)j0 * cw + a) + get(base + (size_t)j0 * cw + b)) * (1 - fy) + (get(base + (size_t)j1 * cw + a) + get(base + (size_t)j1 * cw + b)) * fy) / 2; }; u = C2(Y); v = C2(Y + C); } else { u = get(Y + (size_t)y * w + i); v = get(Y + C + (size_t)y * w + i); }
-      const float l = get((size_t)y * w + i); u -= mid; v -= mid; r[i * 3] = l + 1.5748f * v; r[i * 3 + 1] = l - .187324f * u - .468124f * v; r[i * 3 + 2] = l + 1.8556f * u; }
-  }, [&](int y, const float *r) {
-    for (int i = 0; i < w; i++) { const float *p = r + i * 3, l = lum(p), a = (p[2] - l) / 1.8556f, b = (p[0] - l) / 1.5748f; put((size_t)y * w + i, 16 + 219 * l, noise(i, y, seed)); if (outSub) { cb[((size_t)y * w + i) * 2] = a; cb[((size_t)y * w + i) * 2 + 1] = b; } else { put(Y + (size_t)y * w + i, 128 + 224 * a, noise(i, y, seed + 7)); put(Y + OC + (size_t)y * w + i, 128 + 224 * b, noise(i, y, seed + 13)); } }
+  const int ow = outSub ? (w + 1) / 2 : w, oh = outSub ? (h + 1) / 2 : h; const size_t OC = (size_t)ow * oh; const float q = float(1 << (outBits - 8)), top = float((1 << outBits) - 1); const bool wide = outBits > 8;
+  // whole rows at a time; the last few go through a small buffer so nothing is touched past the end
+  auto get = [&](size_t at, int count, float *o) { for (int i = 0; i < count; i += 8) { uint8_t t[16]; const uint8_t *p = in + (at + i) * inBytes; if (i + 8 > count) { memset(t, 0, 16); memcpy(t, p, (size_t)(count - i) * inBytes); p = t; } st(o + i, (inBytes == 1 ? toFloat(__builtin_convertvector(ld<U8>(p), I)) : open16((const uint16_t *)p)) * sc); } };
+  auto put = [&](size_t at, int count, int y, uint32_t sd, auto &&value) { for (int i = 0; i < count; i += 8) { const I k = toInt(vcl(vfloor(value(i) * q + .5f + noise(i, y, sd) * .5f), 0, top)); uint8_t t[16]; if (wide) st(t, __builtin_convertvector(k, U16)); else st(t, __builtin_convertvector(k, U8)); memcpy(out + (at + i) * (wide ? 2 : 1), t, i + 8 > count ? (size_t)(count - i) * (wide ? 2 : 1) : wide ? 16 : 8); } };
+  render(s, x.work, false, [&](int k, const std::function<void(int, int)> &f) { x.pool.par(k, f); }, [&](int y, float *R, float *G, float *B) {
+    thread_local std::vector<float> tmp; tmp.resize((size_t)w * 4 + 128); float *u = tmp.data(), *v = u + w + 32, *t = v + w + 32;
+    get((size_t)y * w, w, R); // brightness first, turned into red below
+    if (!inSub) { get(Y + (size_t)y * w, w, u); get(Y + C + (size_t)y * w, w, v); }
+    else { // chroma sits level with every other column and halfway between two rows
+      const float at = (y + .5f) / 2 - .5f; const int j = (int)std::floor(at), j0 = std::max(0, j), j1 = std::min(ch - 1, j + 1); const float f = at - j; float *t2 = t + cw + 24;
+      for (int c2 = 0; c2 < 2; c2++) { float *o = c2 ? v : u; const size_t base = Y + C * c2; get(base + (size_t)j0 * cw, cw, t); get(base + (size_t)j1 * cw, cw, t2); for (int i = 0; i < cw; i += 8) st(t + i, ld<V>(t + i) * (1 - f) + ld<V>(t2 + i) * f); t[cw] = t[cw - 1];
+        for (int i = 0; i < cw; i += 8) { const V a = ld<V>(t + i), b = (a + ld<V>(t + i + 1)) * .5f; st(o + i * 2, __builtin_shuffle(a, b, I{0, 8, 1, 9, 2, 10, 3, 11})); st(o + i * 2 + 8, __builtin_shuffle(a, b, I{4, 12, 5, 13, 6, 14, 7, 15})); } }
+    }
+    for (int i = 0; i < w; i += 8) { const V l = ld<V>(R + i), a = ld<V>(u + i) - mid, b = ld<V>(v + i) - mid; st(R + i, l + 1.5748f * b); st(G + i, l - .187324f * a - .468124f * b); st(B + i, l + 1.8556f * a); }
+  }, [&](int y, const float *R, const float *G, const float *B) {
+    thread_local std::vector<float> tmp; tmp.resize((size_t)w * 3 + 128); float *l = tmp.data(), *half[2] = {l + w + 32, l + w + 32 + ow + 16}; // half: chroma for two rows added up
+    for (int i = 0; i < w; i += 8) st(l + i, vlum(ld<V>(R + i), ld<V>(G + i), ld<V>(B + i)));
+    put((size_t)y * w, w, y, seed, [&](int i) { return 16 + 219 * ld<V>(l + i); });
+    for (int k = 0; k < 2; k++) { const float *c2 = k ? R : B, m = 224 / (k ? 1.5748f : 1.8556f); const size_t base = Y + OC * k; const uint32_t sd = seed + 7 + 6 * k;
+      if (!outSub) { put(base + (size_t)y * w, w, y, sd, [&](int i) { return 128 + m * (ld<V>(c2 + i) - ld<V>(l + i)); }); continue; }
+      thread_local std::vector<float> dif; dif.resize((size_t)w + 32); float *d = dif.data() + 8, *o = half[k]; const bool odd = y & 1; for (int i = 0; i < w; i += 8) st(d + i, ld<V>(c2 + i) - ld<V>(l + i)); d[-1] = d[0]; d[w] = d[w - 1];
+      for (int i = 0; i < ow; i += 8) { const V a = ld<V>(d + i * 2 - 1), b = ld<V>(d + i * 2 + 7), e = ld<V>(d + i * 2), f = ld<V>(d + i * 2 + 8), g = ld<V>(d + i * 2 + 1), h2 = ld<V>(d + i * 2 + 9); const I ev{0, 2, 4, 6, 8, 10, 12, 14}; const V z = __builtin_shuffle(a, b, ev) + 2 * __builtin_shuffle(e, f, ev) + __builtin_shuffle(g, h2, ev); st(o + i, odd ? ld<V>(o + i) + z : z); }
+      if (odd || y == h - 1) { const float e = m / (odd ? 8 : 4); put(base + (size_t)(y / 2) * ow, ow, y / 2, sd, [&](int i) { return 128 + e * ld<V>(o + i); }); } }
   });
-  if (outSub) par(oh, [&](int a, int b) { for (int j = a; j < b; j++) { const int y0 = j * 2, y1 = std::min(h - 1, y0 + 1); for (int i = 0; i < ow; i++) { const int xs[3] = {std::max(0, i * 2 - 1), std::min(w - 1, i * 2), std::min(w - 1, i * 2 + 1)}; for (int k = 0; k < 2; k++) { float v = 0; for (int yy : {y0, y1}) { const float *p = cb + (size_t)yy * w * 2 + k; v += p[xs[0] * 2] + 2 * p[xs[1] * 2] + p[xs[2] * 2]; } put(Y + OC * k + (size_t)j * ow + i, 128 + 224 * v / 8, noise(i, j, seed + 7 + 6 * k)); } } } });
 }
